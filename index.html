@@ -596,6 +596,8 @@
     let fastClockText = "";
     let showConnectedBanner = false;
     let connectedBannerTimer = null;
+    let fastClockPaused = false;
+
 
     const powerBtnEl = document.getElementById("power-btn");
     let trackPowerState = 1;
@@ -1459,7 +1461,7 @@
     function updateStatusDisplay() {
       if (!ws || ws.readyState !== WebSocket.OPEN) return;
       if (!showConnectedBanner && fastClockText) {
-        statusEl.textContent = fastClockText;
+        statusEl.textContent = fastClockPaused ? `🕒 ${fastClockText} [Paused]` : `🕒 ${fastClockText}`;
       }
     }
 
@@ -1517,7 +1519,7 @@
             } else if (item.type === "railroad" && item.data && item.data.name) {
               document.title = `${item.data.name} — JMRI Web Touch Panel`;
             } else if (item.type === "time" && item.data) {
-              fastClockText = formatFastClock(item.data.time, item.data.rate, item.data.state);
+              fastClockPaused = (item.data.state === 4);
               updateStatusDisplay();
             } else if (item.type === "power") {
               applyPowerState(item.data.state);
@@ -1529,11 +1531,10 @@
               if (rawAddr) applyThrottleState(rawAddr, item.data);
             } else if (item.type === "memory" && item.data.name) {
               const name = String(item.data.name);
-              if (name === "IMCURRENTTIME" && item.data.value && !fastClockText) {
-                fastClockText = `🕒 ${item.data.value}`;
+              if (name === "IMCURRENTTIME" && item.data.value) {
+                fastClockText = String(item.data.value).trim();
                 updateStatusDisplay();
               }
-
               if (name.startsWith("IMLOCO_") && item.data.value) {
                 const addr = name.slice(7);
                 const parts = String(item.data.value).split(":");
