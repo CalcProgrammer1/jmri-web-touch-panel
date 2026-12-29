@@ -493,8 +493,9 @@
         <button class="ui-btn" id="reset-btn">Reset View</button>
         <button class="ui-btn" id="power-btn">Power: --</button>
         <button class="ui-btn estop-btn" id="estop-btn">E-STOP</button>
-        <button class="ui-btn" id="all-turnouts-btn">All Turnouts</button>
         <button class="ui-btn" id="roster-btn">Roster</button>
+        <button class="ui-btn" id="lights-btn" style="display:none;">Lights</button>
+        <button class="ui-btn" id="all-turnouts-btn">All Turnouts</button>
         <div id="switchboard-buttons" style="display:flex; gap:8px; flex-shrink:0;"></div>
         <span id="status">Loading tables.xml...</span>
       </div>
@@ -592,6 +593,9 @@
     let activeBoardIndex = -1;
     let ws = null;
     let pingTimer = null;
+    let fastClockText = "";
+    let showConnectedBanner = false;
+    let connectedBannerTimer = null;
 
     const powerBtnEl = document.getElementById("power-btn");
     let trackPowerState = 1;
@@ -599,6 +603,19 @@
     // Maps DCC address (string, e.g. "4215") -> { speed: number (0..1), forward: boolean, speedEls: [], dirEls: [] }
     const throttleRegistry = new Map();
     let activeFnAddress = null;
+
+    const lightsBtnEl = document.getElementById("lights-btn");
+    // Maps light systemName/userName -> { state: number, pills: [] }
+    const lightRegistry = new Map();
+    const lightsList = new Array();
+    let isLightsOpen = false;
+
+    function getOrCreateLightEntry(name) {
+      if (!lightRegistry.has(name)) {
+        lightRegistry.set(name, { state: 1, pills: new Array() });
+      }
+      return lightRegistry.get(name);
+    }
 
     function getOrCreateThrottleEntry(address) {
       const key = String(address);
@@ -995,10 +1012,12 @@
     function closeSwitchboard() {
       activeBoardIndex = -1;
       isAllTurnoutsOpen = false;
+      isLightsOpen = false;
       isRosterOpen = false;
       activeFnAddress = null;
       sbBackdropEl.classList.remove("open");
       allTurnoutsBtnEl.classList.remove("active");
+      lightsBtnEl.classList.remove("active");
       rosterBtnEl.classList.remove("active");
       Array.from(sbButtonsEl.children).forEach(btn => btn.classList.remove("active"));
       activeThrottles.forEach(card => {
@@ -1155,6 +1174,88 @@
     }
 
     allTurnoutsBtnEl.addEventListener("click", openAllTurnouts);
+
+    function applyLightState(name, state) {
+      const entry = lightRegistry.get(name);
+      if (!entry) return;
+      entry.state = state;
+      entry.pills.forEach(pill => {
+        pill.classList.remove("state-closed", "state-thrown");
+        if (state === 2) {
+          pill.classList.add("state-closed");
+          pill.textContent = "On";
+        } else if (state === 4) {
+          pill.classList.add("state-thrown");
+          pill.textContent = "Off";
+        } else {
+          pill.textContent = "Unknown";
+        }
+      });
+    }
+
+    function toggleLight(name) {
+      if (!ws || ws.readyState !== WebSocket.OPEN) {
+        statusEl.textContent = "WebSocket not connected";
+        return;
+      }
+      const entry = lightRegistry.get(name);
+      const nextState = (entry && entry.state === 2) ? 4 : 2;
+      ws.send(JSON.stringify({
+        type: "light",
+        method: "post",
+        data: { name, state: nextState }
+      }));
+    }
+
+    function openLights() {
+      if (isLightsOpen) { closeSwitchboard(); return; }
+      closeSwitchboard();
+      isLightsOpen = true;
+      lightsBtnEl.classList.add("active");
+      sbTitleEl.textContent = `Lights (${lightsList.length})`;
+      sbGridEl.className = "all-to-list";
+      sbGridEl.innerHTML = "";
+      lightRegistry.forEach(entry => { entry.pills.length = 0; });
+
+      lightsList.forEach(lt => {
+        const entry = getOrCreateLightEntry(lt.systemName);
+        const row = document.createElement("div");
+        row.className = "all-to-row";
+
+        const addrEl = document.createElement("span");
+        addrEl.className = "all-to-addr";
+        addrEl.textContent = lt.systemName;
+
+        const nameEl = document.createElement("span");
+        nameEl.className = "all-to-name";
+        nameEl.textContent = lt.userName || "Light";
+
+        const pill = document.createElement("span");
+        pill.className = "state-pill";
+        if (entry.state === 2) {
+          pill.classList.add("state-closed");
+          pill.textContent = "On";
+        } else if (entry.state === 4) {
+          pill.classList.add("state-thrown");
+          pill.textContent = "Off";
+        } else {
+          pill.textContent = "Unknown";
+        }
+
+        row.appendChild(addrEl);
+        row.appendChild(nameEl);
+        row.appendChild(pill);
+        row.addEventListener("click", () => toggleLight(lt.systemName));
+
+        entry.pills.push(pill);
+        if (lt.userName) getOrCreateLightEntry(lt.userName).pills.push(pill);
+        sbGridEl.appendChild(row);
+      });
+
+      sbBackdropEl.classList.add("open");
+    }
+
+    lightsBtnEl.addEventListener("click", openLights);
 
     function openRoster() {
       if (isRosterOpen) { closeSwitchboard(); return; }
@@ -1339,14 +1440,47 @@
         : "E-STOP triggered";
     });
 
+    function formatFastClock(isoStr, rate, state) {
+      if (!isoStr) return "";
+      // Extract HH:MM from ISO timestamp (e.g., "2026-12-29T18:49:00...") without timezone shift
+      const timeMatch = String(isoStr).match(/T(\d{2}):(\d{2})/);
+      let formatted = isoStr;
+      if (timeMatch) {
+        let hours = parseInt(timeMatch.at(1), 10);
+        const mins = timeMatch.at(2);
+        const ampm = hours >= 12 ? "PM" : "AM";
+        hours = hours % 12 || 12;
+        formatted = `${hours}:${mins} ${ampm}`;
+      }
+      const pausedTag = state === 4 ? " [Paused]" : "";
+      return `🕒 ${formatted}${pausedTag}`;
+    }
+
+    function updateStatusDisplay() {
+      if (!ws || ws.readyState !== WebSocket.OPEN) return;
+      if (!showConnectedBanner && fastClockText) {
+        statusEl.textContent = fastClockText;
+      }
+    }
+
     function connectWebSocket() {
       const proto = location.protocol === "https:" ? "wss:" : "ws:";
       ws = new WebSocket(`${proto}//${location.host}/json/`);
 
       ws.addEventListener("open", () => {
-        ws.send(JSON.stringify({ type: "railroad" }));
-
+        showConnectedBanner = true;
         statusEl.textContent = `Connected (${turnoutRegistry.size} turnouts)`;
+        clearTimeout(connectedBannerTimer);
+        connectedBannerTimer = setTimeout(() => {
+          showConnectedBanner = false;
+          updateStatusDisplay();
+        }, 2500);
+
+        ws.send(JSON.stringify({ type: "railroad" }));
+        ws.send(JSON.stringify({ type: "time" }));
+        ws.send(JSON.stringify({ type: "memory", data: { name: "IMCURRENTTIME" } }));
+        ws.send(JSON.stringify({ type: "power", data: {} }));
+;
         turnoutRegistry.forEach((_, name) => {
           ws.send(JSON.stringify({ type: "turnout", data: { name } }));
         });
@@ -1359,8 +1493,9 @@
           ws.send(JSON.stringify({ type: "memory", data: { name: `IMLOCO_${loco.address}` } }));
         });
 
-        // Query initial Track Power state & subscribe to live updates
-        ws.send(JSON.stringify({ type: "power", data: {} }));
+        lightRegistry.forEach((_, name) => {
+          ws.send(JSON.stringify({ type: "light", data: { name } }));
+        });
 
         clearInterval(pingTimer);
         pingTimer = setInterval(() => {
@@ -1381,6 +1516,9 @@
               document.title = `${item.data.railroad} — JMRI Web Touch Panel`;
             } else if (item.type === "railroad" && item.data && item.data.name) {
               document.title = `${item.data.name} — JMRI Web Touch Panel`;
+            } else if (item.type === "time" && item.data) {
+              fastClockText = formatFastClock(item.data.time, item.data.rate, item.data.state);
+              updateStatusDisplay();
             } else if (item.type === "power") {
               applyPowerState(item.data.state);
             } else if (item.type === "turnout") {
@@ -1391,6 +1529,11 @@
               if (rawAddr) applyThrottleState(rawAddr, item.data);
             } else if (item.type === "memory" && item.data.name) {
               const name = String(item.data.name);
+              if (name === "IMCURRENTTIME" && item.data.value && !fastClockText) {
+                fastClockText = `🕒 ${item.data.value}`;
+                updateStatusDisplay();
+              }
+
               if (name.startsWith("IMLOCO_") && item.data.value) {
                 const addr = name.slice(7);
                 const parts = String(item.data.value).split(":");
@@ -1401,6 +1544,9 @@
                   });
                 }
               }
+            } else if (item.type === "light") {
+              if (item.data.name) applyLightState(item.data.name, item.data.state);
+              if (item.data.userName) applyLightState(item.data.userName, item.data.state);
             }
           });
         } catch (err) {
@@ -1410,6 +1556,8 @@
 
       ws.addEventListener("close", () => {
         clearInterval(pingTimer);
+        clearTimeout(connectedBannerTimer);
+        showConnectedBanner = false;
         statusEl.textContent = "Disconnected — reconnecting...";
         setTimeout(connectWebSocket, 2000);
       });
@@ -1461,7 +1609,6 @@
           if (!xml) throw new Error("No Layout Editor XML file found in /prefs/.");
         }
 
-
         const turnoutUserNames = new Map();
         const turnoutSystemNames = new Map();
         xml.querySelectorAll("turnouts > turnout").forEach(t => {
@@ -1495,6 +1642,23 @@
             getOrCreateTurnoutEntry(sysName);
             if (userName) getOrCreateTurnoutEntry(userName);
           }
+        }
+
+        // Parse defined JMRI lights (e.g., LL80..LL95)
+        lightsList.length = 0;
+        xml.querySelectorAll("lights > light").forEach(lt => {
+          const sysEl = lt.querySelector("systemName");
+          const sysName = (sysEl ? sysEl.textContent : (lt.getAttribute("systemName") || "")).trim();
+          const usrEl = lt.querySelector("userName");
+          const userName = usrEl ? usrEl.textContent.trim() : "";
+          if (sysName) {
+            lightsList.push({ systemName: sysName, userName });
+            getOrCreateLightEntry(sysName);
+            if (userName) getOrCreateLightEntry(userName);
+          }
+        });
+        if (lightsList.length > 0) {
+          lightsBtnEl.style.display = "";
         }
 
         xml.querySelectorAll("switchboardeditor").forEach((sbEl, idx) => {
