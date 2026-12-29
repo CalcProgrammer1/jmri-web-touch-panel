@@ -1,0 +1,1704 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>JMRI Web Touch Panel</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100%; height: 100%;
+      background: #121417; color: #e4e7eb;
+      font-family: system-ui, -apple-system, sans-serif;
+      overflow: hidden; touch-action: none;
+    }
+    #toolbar {
+      position: fixed;
+      top: 12px;
+      left: 12px;
+      right: 12px;
+      z-index: 30;
+      display: flex;
+      align-items: center;
+      pointer-events: none;
+    }
+    .toolbar-pill {
+      display: flex;
+      flex-wrap: nowrap;
+      gap: 8px;
+      align-items: center;
+      max-width: 100%;
+      background: rgba(28, 32, 38, 0.94);
+      padding: 8px 10px;
+      border-radius: 10px;
+      border: 1px solid #2e343d;
+      pointer-events: auto;
+      box-shadow: 0 4px 16px rgba(0, 0, 0, 0.45);
+      overflow: hidden;
+    }
+    .toolbar-pill.collapsed .toolbar-items {
+      display: none;
+    }
+    .toolbar-items {
+      display: flex;
+      flex-wrap: nowrap;
+      gap: 8px;
+      align-items: center;
+      overflow-x: auto;
+      overflow-y: hidden;
+      -webkit-overflow-scrolling: touch;
+      touch-action: pan-x;
+      scrollbar-width: none; /* Firefox */
+    }
+    .toolbar-items::-webkit-scrollbar {
+      display: none; /* Chrome / Safari */
+    }
+    button.ui-btn {
+      flex-shrink: 0;
+      white-space: nowrap;
+      background: #2b313a;
+      color: #f8fafc;
+      border: 1px solid #434c59;
+      padding: 8px 14px;
+      border-radius: 7px;
+      font-size: 14px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    #power-btn.power-on {
+      background: rgba(20, 83, 45, 0.92);
+      border-color: #22c55e;
+      color: #dcfce7;
+    }
+    #power-btn.power-off {
+      background: rgba(127, 29, 29, 0.92);
+      border-color: #ef4444;
+      color: #fee2e2;
+    }
+    #estop-btn {
+      background: #dc2626;
+      border-color: #fca5a5;
+      color: #ffffff;
+      font-weight: 800;
+      letter-spacing: 0.4px;
+    }
+    #estop-btn:active {
+      background: #991b1b;
+    }
+    #status {
+      flex-shrink: 0;
+      white-space: nowrap;
+      font-size: 13px;
+      color: #9aa5b1;
+      padding: 0 4px;
+    }
+    #sb-backdrop {
+      position: fixed; inset: 0; z-index: 20;
+      background: rgba(8, 10, 13, 0.55); display: none;
+      align-items: flex-start; justify-content: flex-start;
+      padding: 68px 12px 16px 12px; touch-action: auto;
+    }
+    #sb-backdrop.open { display: flex; }
+    #sb-panel {
+      background: #1a1e24; border: 1px solid #363e4a; border-radius: 12px;
+      width: 100%; max-width: 540px; max-height: calc(100vh - 84px);
+      display: flex; flex-direction: column;
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.65); overflow: hidden;
+    }
+    #sb-header {
+      padding: 12px 16px; border-bottom: 1px solid #2c333d;
+      display: flex; justify-content: space-between; align-items: center;
+      background: #21262e;
+    }
+    #sb-title { font-size: 16px; font-weight: 700; color: #f1f5f9; }
+    #sb-grid {
+      padding: 12px; display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(148px, 1fr));
+      gap: 10px; overflow-y: auto; -webkit-overflow-scrolling: touch;
+    }
+    .sb-switch-btn {
+      display: flex; flex-direction: column; align-items: flex-start;
+      justify-content: center; gap: 4px; padding: 12px 14px; min-height: 58px;
+      border-radius: 9px; background: #252b33; border: 2px solid #4b5563;
+      color: #f8fafc; text-align: left; cursor: pointer;
+    }
+    .sb-switch-btn:active { filter: brightness(1.2); }
+    .sb-switch-btn.state-closed { background: rgba(20, 83, 45, 0.88); border-color: #22c55e; }
+    .sb-switch-btn.state-thrown { background: rgba(127, 29, 29, 0.88); border-color: #ef4444; }
+    .sb-switch-main { font-size: 14px; font-weight: 700; line-height: 1.2; }
+    .sb-switch-sub { font-size: 11px; color: #cbd5e1; opacity: 0.85; }
+    #sb-grid.all-to-list {
+      padding: 8px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      overflow-y: auto;
+      -webkit-overflow-scrolling: touch;
+    }
+    .all-to-row {
+      display: grid;
+      grid-template-columns: 74px 1fr 94px;
+      align-items: center;
+      gap: 10px;
+      padding: 9px 12px;
+      border-radius: 8px;
+      background: #252b33;
+      border: 1px solid #363e4a;
+      cursor: pointer;
+    }
+    .all-to-row:active { background: #2f3742; }
+    .all-to-row.is-undefined { opacity: 0.65; }
+    .all-to-addr { font-size: 13px; font-weight: 700; color: #38bec9; }
+    .all-to-name {
+      font-size: 13px;
+      color: #e4e7eb;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .all-to-row.is-undefined .all-to-name { font-style: italic; color: #9aa5b1; }
+    .state-pill {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 700;
+      background: #374151;
+      border: 1px solid #6b7280;
+      color: #e5e7eb;
+    }
+    .state-pill.state-closed {
+      background: rgba(20, 83, 45, 0.92);
+      border-color: #22c55e;
+      color: #dcfce7;
+    }
+    .state-pill.state-thrown {
+      background: rgba(127, 29, 29, 0.92);
+      border-color: #ef4444;
+      color: #fee2e2;
+    }
+    .roster-row {
+      display: grid;
+      grid-template-columns: 64px 1fr 56px 68px 86px;
+      align-items: center;
+      gap: 8px;
+      padding: 9px 12px;
+      border-radius: 8px;
+      background: #252b33;
+      border: 1px solid #363e4a;
+    }
+    .roster-addr { font-size: 13px; font-weight: 700; color: #38bec9; }
+    .roster-name {
+      font-size: 13px;
+      font-weight: 600;
+      color: #f1f5f9;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .roster-sub {
+      display: block;
+      font-size: 11px;
+      font-weight: 400;
+      color: #9aa5b1;
+    }
+    .roster-metric {
+      font-size: 12px;
+      font-weight: 600;
+      color: #cbd5e1;
+      text-align: center;
+      background: #1a1e24;
+      padding: 4px 6px;
+      border-radius: 6px;
+      border: 1px solid #2e343d;
+    }
+    .roster-metric.dir-fwd {
+      background: rgba(20, 83, 45, 0.75);
+      border-color: #22c55e;
+      color: #dcfce7;
+    }
+    .roster-metric.dir-rev {
+      background: rgba(146, 64, 14, 0.75);
+      border-color: #f59e0b;
+      color: #fef3c7;
+    }
+    .roster-throttle-btn {
+      background: #0e7490;
+      color: #ffffff;
+      border: 1px solid #38bec9;
+      padding: 6px 10px;
+      border-radius: 7px;
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .roster-throttle-btn:active { filter: brightness(1.2); }
+    .roster-row {
+      grid-template-columns: 60px 1fr 52px 62px 92px;
+    }
+    .roster-dock-actions {
+      display: flex;
+      gap: 6px;
+      justify-content: flex-end;
+    }
+    .roster-arrow-btn {
+      background: #0e7490;
+      color: #ffffff;
+      border: 1px solid #38bec9;
+      width: 40px;
+      height: 32px;
+      border-radius: 7px;
+      font-size: 14px;
+      font-weight: 700;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .roster-arrow-btn:active { filter: brightness(1.2); }
+
+    /* Left & Right Docked Throttle Rails */
+    .throttle-dock {
+      position: fixed;
+      top: 68px;
+      bottom: 12px;
+      z-index: 15;
+      display: flex;
+      flex-direction: row;
+      gap: 10px;
+      pointer-events: none;
+    }
+    #throttle-dock-left { left: 12px; }
+    #throttle-dock-right { right: 12px; flex-direction: row-reverse; }
+
+    .throttle-card {
+      width: 118px;
+      height: 100%;
+      background: rgba(24, 28, 34, 0.94);
+      border: 1px solid #363e4a;
+      border-radius: 12px;
+      padding: 8px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 8px;
+      pointer-events: auto;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.55);
+      user-select: none;
+      touch-action: none;
+      user-select: none;
+      -webkit-user-select: none;
+      -webkit-touch-callout: none;
+    }
+    .th-release-btn {
+      width: 100%;
+      padding: 6px 4px;
+      border-radius: 6px;
+      background: #2b313a;
+      border: 1px solid #4b5563;
+      color: #cbd5e1;
+      font-size: 11px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .th-release-btn:active { background: #3f4754; }
+    .th-header {
+      width: 100%;
+      text-align: center;
+      line-height: 1.15;
+    }
+    .th-addr { font-size: 14px; font-weight: 800; color: #38bec9; }
+    .th-name {
+      font-size: 11px;
+      color: #cbd5e1;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .th-speed-readout {
+      font-size: 16px;
+      font-weight: 800;
+      color: #f8fafc;
+    }
+    .th-slider-track {
+      position: relative;
+      flex: 1;
+      width: 54px;
+      min-height: 120px;
+      background: #12151a;
+      border: 2px solid #363e4a;
+      border-radius: 12px;
+      overflow: hidden;
+      cursor: pointer;
+      touch-action: none;
+    }
+    .th-slider-fill {
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      height: 0%;
+      background: linear-gradient(to top, #0e7490, #38bec9);
+      pointer-events: none;
+    }
+    .th-slider-thumb {
+      position: absolute;
+      left: 4px;
+      right: 4px;
+      bottom: 0%;
+      height: 18px;
+      transform: translateY(50%);
+      background: #f8fafc;
+      border-radius: 6px;
+      box-shadow: 0 2px 6px rgba(0, 0, 0, 0.6);
+      pointer-events: none;
+    }
+    .th-dir-row {
+      width: 100%;
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 4px;
+    }
+    .th-dir-btn {
+      padding: 9px 2px;
+      border-radius: 7px;
+      background: #252b33;
+      border: 1px solid #4b5563;
+      color: #9aa5b1;
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .th-dir-btn.active-fwd {
+      background: rgba(20, 83, 45, 0.92);
+      border-color: #22c55e;
+      color: #dcfce7;
+    }
+    .th-dir-btn.active-rev {
+      background: rgba(146, 64, 14, 0.92);
+      border-color: #f59e0b;
+      color: #fef3c7;
+    }
+    .th-stop-btn {
+      width: 100%;
+      padding: 10px 4px;
+      border-radius: 7px;
+      background: rgba(153, 27, 27, 0.92);
+      border: 1px solid #ef4444;
+      color: #ffffff;
+      font-size: 13px;
+      font-weight: 800;
+      cursor: pointer;
+    }
+    .th-stop-btn:active { filter: brightness(1.2); }
+    .th-fn-btn {
+      width: 100%;
+      padding: 8px 4px;
+      border-radius: 7px;
+      background: #1e293b;
+      border: 1px solid #38bec9;
+      color: #38bec9;
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .th-fn-btn.active {
+      background: #0e7490;
+      color: #ffffff;
+    }
+    .fn-grid {
+      padding: 12px;
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(136px, 1fr));
+      gap: 8px;
+      overflow-y: auto;
+      -webkit-overflow-scrolling: touch;
+    }
+    .fn-key-btn {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+      justify-content: center;
+      gap: 3px;
+      padding: 10px 12px;
+      min-height: 54px;
+      border-radius: 9px;
+      background: #252b33;
+      border: 2px solid #4b5563;
+      color: #f8fafc;
+      text-align: left;
+      cursor: pointer;
+      user-select: none;
+      touch-action: manipulation;
+    }
+    .fn-key-btn.fn-on {
+      background: rgba(14, 116, 144, 0.88);
+      border-color: #38bec9;
+      color: #ffffff;
+    }
+    .fn-key-num {
+      font-size: 11px;
+      font-weight: 700;
+      color: #38bec9;
+    }
+    .fn-key-btn.fn-on .fn-key-num { color: #cffafe; }
+    .fn-key-label {
+      font-size: 13px;
+      font-weight: 600;
+      line-height: 1.2;
+    }
+    #viewport { width: 100vw; height: 100vh; }
+    svg { width: 100%; height: 100%; display: block; }
+    .track-line { stroke: #616e7c; stroke-width: 4; stroke-linecap: round; stroke-linejoin: round; fill: none; }
+    .track-mainline { stroke: #9aa5b1; stroke-width: 5; }
+    .track-dashed { stroke-dasharray: 8, 8; }
+    .turnout-leg { stroke: #616e7c; stroke-width: 4; stroke-linecap: round; fill: none; transition: stroke 0.15s; }
+    .turnout-leg.state-closed { stroke: #22c55e; }
+    .turnout-leg.state-thrown { stroke: #ef4444; }
+    .turnout-group { cursor: pointer; }
+    .turnout-btn-bg {
+      fill: rgba(31, 41, 51, 0.94); stroke: #616e7c;
+      stroke-width: 2; transition: fill 0.15s, stroke 0.15s;
+    }
+    .turnout-group.state-closed .turnout-btn-bg { fill: rgba(20, 83, 45, 0.92); stroke: #22c55e; }
+    .turnout-group.state-thrown .turnout-btn-bg { fill: rgba(127, 29, 29, 0.92); stroke: #ef4444; }
+    .turnout-group:active .turnout-btn-bg { filter: brightness(1.25); }
+    .turnout-label {
+      fill: #f8fafc; font-size: 10px; font-weight: 700;
+      text-anchor: middle; dominant-baseline: central;
+      pointer-events: none; user-select: none;
+    }
+    .turnout-user-label {
+      fill: #cbd5e1;
+      font-size: 9px;
+      font-weight: 600;
+      text-anchor: middle;
+      dominant-baseline: auto;
+      paint-order: stroke;
+      stroke: #121417;
+      stroke-width: 3px;
+      stroke-linejoin: round;
+      pointer-events: none;
+      user-select: none;
+    }
+  </style>
+</head>
+<body>
+  <div id="toolbar">
+    <div class="toolbar-pill" id="toolbar-pill">
+      <div class="toolbar-items">
+        <button class="ui-btn" id="fullscreen-btn">Fullscreen</button>
+        <button class="ui-btn" id="reset-btn">Reset View</button>
+        <button class="ui-btn" id="power-btn">Power: --</button>
+        <button class="ui-btn estop-btn" id="estop-btn">E-STOP</button>
+        <button class="ui-btn" id="all-turnouts-btn">All Turnouts</button>
+        <button class="ui-btn" id="roster-btn">Roster</button>
+        <div id="switchboard-buttons" style="display:flex; gap:8px; flex-shrink:0;"></div>
+        <span id="status">Loading tables.xml...</span>
+      </div>
+      <button class="ui-btn collapse-btn" id="toolbar-collapse-btn" title="Collapse Toolbar">◀</button>
+    </div>
+  </div>
+  <div id="sb-backdrop">
+    <div id="sb-panel">
+      <div id="sb-header">
+        <span id="sb-title">Switchboard</span>
+        <button class="ui-btn" id="sb-close-btn" style="padding:5px 10px; font-size:13px;">Close</button>
+      </div>
+      <div id="sb-grid"></div>
+    </div>
+  </div>
+  <div class="throttle-dock" id="throttle-dock-left"></div>
+  <div class="throttle-dock" id="throttle-dock-right"></div>
+  <div id="viewport">
+    <svg id="layout-svg">
+      <g id="panzoom-layer">
+        <g id="tracks-layer"></g>
+        <g id="turnout-tracks-layer"></g>
+        <g id="turnout-names-layer"></g>
+        <g id="turnouts-layer"></g>
+      </g>
+    </svg>
+  </div>
+  <script>
+    const PANEL_PARAM = new URLSearchParams(location.search).get("panel");
+    const statusEl = document.getElementById("status");
+    const svgEl = document.getElementById("layout-svg");
+    const panzoomLayer = document.getElementById("panzoom-layer");
+    const tracksLayer = document.getElementById("tracks-layer");
+    const turnoutTracksLayer = document.getElementById("turnout-tracks-layer");
+    const turnoutsLayer = document.getElementById("turnouts-layer");
+    const turnoutNamesLayer = document.getElementById("turnout-names-layer");
+    const sbButtonsEl = document.getElementById("switchboard-buttons");
+    const sbBackdropEl = document.getElementById("sb-backdrop");
+    const sbTitleEl = document.getElementById("sb-title");
+    const sbGridEl = document.getElementById("sb-grid");
+    const SVG_NS = svgEl.namespaceURI;
+
+    const turnoutRegistry = new Map();
+    const switchboards = new Array();
+    const allTurnoutsBtnEl = document.getElementById("all-turnouts-btn");
+    const allTurnoutRows = new Array();
+
+    const ROSTER_URL = "/prefs/roster.xml";
+    const rosterBtnEl = document.getElementById("roster-btn");
+    const rosterList = new Array();
+
+    const dockLeftEl = document.getElementById("throttle-dock-left");
+    const dockRightEl = document.getElementById("throttle-dock-right");
+    // Maps DCC address (string) -> { address, name, side, throttleId, cardEl, fillEl, thumbEl, readoutEl, revBtn, fwdBtn }
+    const activeThrottles = new Map();
+    const estopBtnEl = document.getElementById("estop-btn");
+    const toolbarPillEl = document.getElementById("toolbar-pill");
+    const toolbarCollapseBtnEl = document.getElementById("toolbar-collapse-btn");
+
+    toolbarCollapseBtnEl.addEventListener("click", () => {
+      const isCollapsed = toolbarPillEl.classList.toggle("collapsed");
+      toolbarCollapseBtnEl.textContent = isCollapsed ? "▶" : "◀";
+      toolbarCollapseBtnEl.title = isCollapsed ? "Expand Toolbar" : "Collapse Toolbar";
+    });
+
+    const fullscreenBtnEl = document.getElementById("fullscreen-btn");
+
+    function updateFullscreenBtn() {
+      const isFs = Boolean(document.fullscreenElement || document.webkitFullscreenElement);
+      fullscreenBtnEl.classList.toggle("active", isFs);
+      fullscreenBtnEl.textContent = isFs ? "Exit Fullscreen" : "Fullscreen";
+    }
+
+    fullscreenBtnEl.addEventListener("click", async () => {
+      try {
+        const isFs = Boolean(document.fullscreenElement || document.webkitFullscreenElement);
+        if (!isFs) {
+          const root = document.documentElement;
+          if (root.requestFullscreen) await root.requestFullscreen();
+          else if (root.webkitRequestFullscreen) await root.webkitRequestFullscreen();
+        } else {
+          if (document.exitFullscreen) await document.exitFullscreen();
+          else if (document.webkitExitFullscreen) await document.webkitExitFullscreen();
+        }
+      } catch (err) {
+        statusEl.textContent = `Fullscreen unavailable: ${err.message}`;
+      }
+    });
+
+    document.addEventListener("fullscreenchange", updateFullscreenBtn);
+    document.addEventListener("webkitfullscreenchange", updateFullscreenBtn);
+
+    let isRosterOpen = false;
+    let isAllTurnoutsOpen = false;
+    let activeBoardIndex = -1;
+    let ws = null;
+    let pingTimer = null;
+
+    const powerBtnEl = document.getElementById("power-btn");
+    let trackPowerState = 1;
+
+    // Maps DCC address (string, e.g. "4215") -> { speed: number (0..1), forward: boolean, speedEls: [], dirEls: [] }
+    const throttleRegistry = new Map();
+    let activeFnAddress = null;
+
+    function getOrCreateThrottleEntry(address) {
+      const key = String(address);
+      if (!turnoutRegistry && false) return null;
+      if (!throttleRegistry.has(key)) {
+        throttleRegistry.set(key, {
+          state: 1,
+          speed: 0,
+          forward: true,
+          functions: {},
+          speedEls: new Array(),
+          dirEls: new Array(),
+          fnButtons: new Map()
+        });
+      }
+      return throttleRegistry.get(key);
+    }
+
+    function getOrCreateTurnoutEntry(name) {
+      if (!turnoutRegistry.has(name)) {
+        turnoutRegistry.set(name, {
+          state: 1,
+          svgGroups: new Array(),
+          svgLegs: new Array(),
+          domButtons: new Array(),
+          statePills: new Array()
+        });
+      }
+      return turnoutRegistry.get(name);
+    }
+
+    let scale = 1, panX = 0, panY = 0;
+    const pointers = new Map();
+    let prevDist = null, prevMid = null;
+
+    function updateTransform() {
+      panzoomLayer.setAttribute("transform", `translate(${panX}, ${panY}) scale(${scale})`);
+    }
+
+    document.getElementById("reset-btn").addEventListener("click", () => {
+      scale = 1; panX = 0; panY = 0; updateTransform();
+    });
+
+    svgEl.addEventListener("wheel", (e) => {
+      e.preventDefault();
+      const factor = e.deltaY < 0 ? 1.15 : 0.87;
+      const newScale = Math.min(8, Math.max(0.2, scale * factor));
+      const rect = svgEl.getBoundingClientRect();
+      const cx = e.clientX - rect.left, cy = e.clientY - rect.top;
+      panX = cx - (cx - panX) * (newScale / scale);
+      panY = cy - (cy - panY) * (newScale / scale);
+      scale = newScale;
+      updateTransform();
+    }, { passive: false });
+
+    svgEl.addEventListener("pointerdown", (e) => {
+      pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (pointers.size === 2) {
+        const pts = Array.from(pointers.values());
+        prevDist = Math.hypot(pts.at(1).x - pts.at(0).x, pts.at(1).y - pts.at(0).y);
+        prevMid = { x: (pts.at(0).x + pts.at(1).x) / 2, y: (pts.at(0).y + pts.at(1).y) / 2 };
+      }
+    });
+
+    svgEl.addEventListener("pointermove", (e) => {
+      if (!pointers.has(e.pointerId)) return;
+      const prev = pointers.get(e.pointerId);
+      pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (pointers.size === 1) {
+        panX += e.clientX - prev.x; panY += e.clientY - prev.y;
+        updateTransform();
+      } else if (pointers.size === 2) {
+        const pts = Array.from(pointers.values());
+        const dist = Math.hypot(pts.at(1).x - pts.at(0).x, pts.at(1).y - pts.at(0).y);
+        const mid = { x: (pts.at(0).x + pts.at(1).x) / 2, y: (pts.at(0).y + pts.at(1).y) / 2 };
+        if (prevDist && prevMid) {
+          const factor = dist / prevDist;
+          const newScale = Math.min(8, Math.max(0.2, scale * factor));
+          panX = mid.x - (prevMid.x - panX) * (newScale / scale);
+          panY = mid.y - (prevMid.y - panY) * (newScale / scale);
+          scale = newScale;
+          updateTransform();
+        }
+        prevDist = dist; prevMid = mid;
+      }
+    });
+
+    const clearPointer = (e) => {
+      pointers.delete(e.pointerId);
+      if (pointers.size < 2) { prevDist = null; prevMid = null; }
+    };
+    svgEl.addEventListener("pointerup", clearPointer);
+    svgEl.addEventListener("pointercancel", clearPointer);
+
+    function createSvgEl(tag, attrs = {}) {
+      const el = document.createElementNS(SVG_NS, tag);
+      for (const entry of Object.entries(attrs)) {
+        el.setAttribute(entry.at(0), entry.at(1));
+      }
+      return el;
+    }
+
+    function getEndpoint(endpoints, name, type) {
+      if (type && endpoints.has(`${name}:${type}`)) return endpoints.get(`${name}:${type}`);
+      return endpoints.get(name);
+    }
+    function getBoardButtonClass(state, board) {
+      const colorName = state === 2 ? board.activeColor : (state === 4 ? board.inactiveColor : "");
+      if (colorName === "green") return "state-closed";
+      if (colorName === "red") return "state-thrown";
+      return null;
+    }
+
+    function applyTurnoutState(name, state) {
+      const entry = turnoutRegistry.get(name);
+      if (!entry) return;
+      entry.state = state;
+      const svgClass = state === 2 ? "state-closed" : (state === 4 ? "state-thrown" : null);
+
+      entry.svgGroups.forEach(g => {
+        g.classList.remove("state-closed", "state-thrown");
+        if (svgClass) g.classList.add(svgClass);
+      });
+      entry.svgLegs.forEach(l => {
+        l.classList.remove("state-closed", "state-thrown");
+        if (svgClass) l.classList.add(svgClass);
+      });
+      entry.domButtons.forEach(item => {
+        item.btn.classList.remove("state-closed", "state-thrown");
+        const btnClass = getBoardButtonClass(state, item.board);
+        if (btnClass) item.btn.classList.add(btnClass);
+      });
+      entry.statePills.forEach(pill => {
+        pill.classList.remove("state-closed", "state-thrown");
+        if (state === 2) {
+          pill.classList.add("state-closed");
+          pill.textContent = "Closed";
+        } else if (state === 4) {
+          pill.classList.add("state-thrown");
+          pill.textContent = "Thrown";
+        } else {
+          pill.textContent = "Unknown";
+        }
+      });
+    }
+
+    function formatThrottleState(speed, forward) {
+      const pct = Math.round((speed || 0) * 100);
+      const speedText = `${pct}%`;
+      if (pct === 0) {
+        return { speedText: "0%", dirText: "Stop", dirClass: null };
+      }
+      return forward
+        ? { speedText, dirText: "Fwd", dirClass: "dir-fwd" }
+        : { speedText, dirText: "Rev", dirClass: "dir-rev" };
+    }
+
+    function applyThrottleState(address, data) {
+      const entry = getOrCreateThrottleEntry(address);
+      if (typeof data.speed === "number") entry.speed = Math.max(0, Math.min(1, data.speed));
+      if (typeof data.forward === "boolean") entry.forward = data.forward;
+
+      for (let f = 0; f <= 28; f++) {
+        const fKey = `F${f}`;
+        if (typeof data[fKey] === "boolean") {
+          entry.functions[fKey] = data[fKey];
+          const btnEl = entry.fnButtons.get(fKey);
+          if (btnEl) btnEl.classList.toggle("fn-on", data[fKey]);
+        }
+      }
+
+      const ui = formatThrottleState(entry.speed, entry.forward);
+      entry.speedEls.forEach(el => { el.textContent = ui.speedText; });
+      entry.dirEls.forEach(el => {
+        el.textContent = ui.dirText;
+        el.classList.remove("dir-fwd", "dir-rev");
+        if (ui.dirClass) el.classList.add(ui.dirClass);
+      });
+
+      const card = activeThrottles.get(String(address));
+      if (card) {
+        const pct = Math.round(entry.speed * 100);
+        card.fillEl.style.height = `${pct}%`;
+        card.thumbEl.style.bottom = `${pct}%`;
+        card.readoutEl.textContent = `${pct}%`;
+        card.fwdBtn.classList.toggle("active-fwd", entry.forward);
+        card.revBtn.classList.toggle("active-rev", !entry.forward);
+      }
+    }
+
+    function sendThrottleCommand(address, payload) {
+      if (!ws || ws.readyState !== WebSocket.OPEN) {
+        statusEl.textContent = "WebSocket not connected";
+        return;
+      }
+      const key = String(address);
+      const card = activeThrottles.get(key);
+      const throttleId = card ? card.throttleId : `web-${key}`;
+      ws.send(JSON.stringify({
+        type: "throttle",
+        method: "post",
+        data: Object.assign({ throttle: throttleId, address: parseInt(key, 10) }, payload)
+      }));
+    }
+
+    function releaseThrottle(address) {
+      const key = String(address);
+      const card = activeThrottles.get(key);
+      if (!card) return;
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify({
+          type: "throttle",
+          method: "post",
+          data: { throttle: card.throttleId, release: null }
+        }));
+      }
+      card.cardEl.remove();
+      activeThrottles.delete(key);
+    }
+
+    function openDockedThrottle(loco, side) {
+      const key = String(loco.address);
+      // If already docked, move it to the requested side without duplicating
+      if (activeThrottles.has(key)) {
+        const existing = activeThrottles.get(key);
+        existing.side = side;
+        (side === "left" ? dockLeftEl : dockRightEl).appendChild(existing.cardEl);
+        return;
+      }
+
+      const throttleId = `web-${key}`;
+      const entry = getOrCreateThrottleEntry(key);
+      const initialPct = Math.round(entry.speed * 100);
+
+      const cardEl = document.createElement("div");
+      cardEl.className = "throttle-card";
+
+      cardEl.addEventListener("contextmenu", (e) => e.preventDefault());
+
+      const releaseBtn = document.createElement("button");
+      releaseBtn.className = "th-release-btn";
+      releaseBtn.textContent = "Release";
+      releaseBtn.addEventListener("click", () => releaseThrottle(key));
+
+      const headerEl = document.createElement("div");
+      headerEl.className = "th-header";
+      const addrEl = document.createElement("div");
+      addrEl.className = "th-addr";
+      addrEl.textContent = `#${loco.address}`;
+      const nameEl = document.createElement("div");
+      nameEl.className = "th-name";
+      nameEl.textContent = loco.name;
+      headerEl.appendChild(addrEl);
+      headerEl.appendChild(nameEl);
+
+      const readoutEl = document.createElement("div");
+      readoutEl.className = "th-speed-readout";
+      readoutEl.textContent = `${initialPct}%`;
+
+      const trackEl = document.createElement("div");
+      trackEl.className = "th-slider-track";
+      const fillEl = document.createElement("div");
+      fillEl.className = "th-slider-fill";
+      fillEl.style.height = `${initialPct}%`;
+      const thumbEl = document.createElement("div");
+      thumbEl.className = "th-slider-thumb";
+      thumbEl.style.bottom = `${initialPct}%`;
+      trackEl.appendChild(fillEl);
+      trackEl.appendChild(thumbEl);
+
+      // Touch & pointer drag handling on vertical slider
+      let isDragging = false;
+      let lastSentTime = 0;
+      const updateFromPointer = (clientY, forceSend) => {
+        const rect = trackEl.getBoundingClientRect();
+        const ratio = Math.max(0, Math.min(1, (rect.bottom - clientY) / rect.height));
+        const rounded = Math.round(ratio * 100) / 100;
+        applyThrottleState(key, { speed: rounded });
+
+        const now = Date.now();
+        if (forceSend || now - lastSentTime > 60) {
+          lastSentTime = now;
+          sendThrottleCommand(key, { speed: rounded });
+        }
+      };
+
+      trackEl.addEventListener("pointerdown", (e) => {
+        e.preventDefault();
+        trackEl.setPointerCapture(e.pointerId);
+        isDragging = true;
+        updateFromPointer(e.clientY, true);
+      });
+      trackEl.addEventListener("pointermove", (e) => {
+        if (isDragging) updateFromPointer(e.clientY, false);
+      });
+      const endDrag = (e) => {
+        if (!isDragging) return;
+        isDragging = false;
+        updateFromPointer(e.clientY, true);
+      };
+      trackEl.addEventListener("pointerup", endDrag);
+      trackEl.addEventListener("pointercancel", endDrag);
+
+      cardEl.addEventListener("wheel", (e) => {
+        e.preventDefault();
+        if (e.deltaY === 0) return;
+        const step = e.shiftKey ? 0.05 : 0.01;
+        const delta = e.deltaY < 0 ? step : -step;
+        const nextSpeed = Math.round(Math.max(0, Math.min(1, entry.speed + delta)) * 100) / 100;
+        applyThrottleState(key, { speed: nextSpeed });
+        sendThrottleCommand(key, { speed: nextSpeed });
+      }, { passive: false });
+
+      const dirRow = document.createElement("div");
+      dirRow.className = "th-dir-row";
+
+      const revBtn = document.createElement("button");
+      revBtn.className = "th-dir-btn";
+      revBtn.textContent = "Rev";
+      if (!entry.forward) revBtn.classList.add("active-rev");
+      revBtn.addEventListener("click", () => {
+        applyThrottleState(key, { forward: false });
+        sendThrottleCommand(key, { forward: false });
+      });
+
+      const fwdBtn = document.createElement("button");
+      fwdBtn.className = "th-dir-btn";
+      fwdBtn.textContent = "Fwd";
+      if (entry.forward) fwdBtn.classList.add("active-fwd");
+      fwdBtn.addEventListener("click", () => {
+        applyThrottleState(key, { forward: true });
+        sendThrottleCommand(key, { forward: true });
+      });
+
+      dirRow.appendChild(revBtn);
+      dirRow.appendChild(fwdBtn);
+
+      const stopBtn = document.createElement("button");
+      stopBtn.className = "th-stop-btn";
+      stopBtn.textContent = "STOP";
+      stopBtn.addEventListener("click", () => {
+        applyThrottleState(key, { speed: 0 });
+        sendThrottleCommand(key, { speed: 0 });
+      });
+
+      const fnBtn = document.createElement("button");
+      fnBtn.className = "th-fn-btn";
+      fnBtn.textContent = "Fn";
+      fnBtn.addEventListener("click", () => openFunctionsPanel(loco));
+
+      cardEl.appendChild(releaseBtn);
+      cardEl.appendChild(headerEl);
+      cardEl.appendChild(readoutEl);
+      cardEl.appendChild(trackEl);
+      cardEl.appendChild(dirRow);
+      cardEl.appendChild(fnBtn);
+      cardEl.appendChild(stopBtn);
+
+      activeThrottles.set(key, {
+        address: key,
+        name: loco.name,
+        side,
+        throttleId,
+        cardEl,
+        fillEl,
+        thumbEl,
+        readoutEl,
+        revBtn,
+        fwdBtn,
+        fnBtn
+      });
+
+      (side === "left" ? dockLeftEl : dockRightEl).appendChild(cardEl);
+
+      // Acquire locomotive slot in JMRI JSON throttle service
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify({
+          type: "throttle",
+          data: { throttle: throttleId, address: parseInt(key, 10) }
+        }));
+      }
+    }
+
+    function toggleTurnout(name) {
+      if (!ws || ws.readyState !== WebSocket.OPEN) {
+        statusEl.textContent = "WebSocket not connected";
+        return;
+      }
+      const entry = turnoutRegistry.get(name);
+      const nextState = (entry && entry.state === 2) ? 4 : 2;
+      ws.send(JSON.stringify({ type: "turnout", method: "post", data: { name, state: nextState } }));
+    }
+
+    function closeSwitchboard() {
+      activeBoardIndex = -1;
+      isAllTurnoutsOpen = false;
+      isRosterOpen = false;
+      activeFnAddress = null;
+      sbBackdropEl.classList.remove("open");
+      allTurnoutsBtnEl.classList.remove("active");
+      rosterBtnEl.classList.remove("active");
+      Array.from(sbButtonsEl.children).forEach(btn => btn.classList.remove("active"));
+      activeThrottles.forEach(card => {
+        if (card.fnBtn) card.fnBtn.classList.remove("active");
+      });
+    }
+
+    async function loadLocoFunctions(loco) {
+      if (loco.fnDefs) return loco.fnDefs;
+      const defs = new Array();
+      if (loco.fileName) {
+        try {
+          const res = await fetch(`/prefs/roster/${encodeURIComponent(loco.fileName)}`);
+          if (res.ok) {
+            const xml = new DOMParser().parseFromString(await res.text(), "application/xml");
+            xml.querySelectorAll("functionlabels > functionlabel").forEach(fl => {
+              const num = parseInt(fl.getAttribute("num") || "-1", 10);
+              const label = (fl.textContent || "").trim();
+              const momentary = fl.getAttribute("lockable") === "false";
+              if (num >= 0 && num <= 28) {
+                defs.push({ num, label: label || `F${num}`, momentary });
+              }
+            });
+            defs.sort((a, b) => a.num - b.num);
+          }
+        } catch (err) {
+          console.warn("Could not load locomotive function labels:", err);
+        }
+      }
+      // Fallback to F0..F12 if no custom function labels are defined in roster XML
+      if (defs.length === 0) {
+        for (let n = 0; n <= 12; n++) {
+          defs.push({ num: n, label: n === 0 ? "Light" : `F${n}`, momentary: n === 2 });
+        }
+      }
+      loco.fnDefs = defs;
+      return defs;
+    }
+
+    async function openFunctionsPanel(loco) {
+      const key = String(loco.address);
+      if (activeFnAddress === key) { closeSwitchboard(); return; }
+      closeSwitchboard();
+      activeFnAddress = key;
+
+      const card = activeThrottles.get(key);
+      if (card && card.fnBtn) card.fnBtn.classList.add("active");
+
+      sbTitleEl.textContent = `Functions — #${loco.address} ${loco.name}`;
+      sbGridEl.className = "fn-grid";
+      sbGridEl.innerHTML = "";
+
+      const entry = getOrCreateThrottleEntry(key);
+      entry.fnButtons.clear();
+
+      const fnDefs = await loadLocoFunctions(loco);
+      if (activeFnAddress !== key) return;
+
+      fnDefs.forEach(fn => {
+        const fKey = `F${fn.num}`;
+        const btn = document.createElement("button");
+        btn.className = "fn-key-btn";
+
+        btn.addEventListener("contextmenu", (e) => e.preventDefault());
+
+        if (entry.functions[fKey]) btn.classList.add("fn-on");
+
+        const numEl = document.createElement("span");
+        numEl.className = "fn-key-num";
+        numEl.textContent = fn.momentary ? `${fKey} (Mom)` : fKey;
+
+        const lblEl = document.createElement("span");
+        lblEl.className = "fn-key-label";
+        lblEl.textContent = fn.label;
+
+        btn.appendChild(numEl);
+        btn.appendChild(lblEl);
+
+        if (fn.momentary) {
+          btn.addEventListener("pointerdown", (e) => {
+            e.preventDefault();
+            btn.setPointerCapture(e.pointerId);
+            applyThrottleState(key, { [fKey]: true });
+            sendThrottleCommand(key, { [fKey]: true });
+          });
+          const releaseMom = () => {
+            if (!entry.functions[fKey]) return;
+            applyThrottleState(key, { [fKey]: false });
+            sendThrottleCommand(key, { [fKey]: false });
+          };
+          btn.addEventListener("pointerup", releaseMom);
+          btn.addEventListener("pointercancel", releaseMom);
+        } else {
+          btn.addEventListener("click", () => {
+            const nextVal = !entry.functions[fKey];
+            applyThrottleState(key, { [fKey]: nextVal });
+            sendThrottleCommand(key, { [fKey]: nextVal });
+          });
+        }
+
+        entry.fnButtons.set(fKey, btn);
+        sbGridEl.appendChild(btn);
+      });
+
+      sbBackdropEl.classList.add("open");
+    }
+
+    function openAllTurnouts() {
+      if (isAllTurnoutsOpen) { closeSwitchboard(); return; }
+      closeSwitchboard();
+      isAllTurnoutsOpen = true;
+      allTurnoutsBtnEl.classList.add("active");
+      sbTitleEl.textContent = "All Turnouts";
+      sbGridEl.className = "all-to-list";
+      sbGridEl.innerHTML = "";
+      turnoutRegistry.forEach(entry => { entry.statePills.length = 0; });
+
+      allTurnoutRows.forEach(item => {
+        const entry = getOrCreateTurnoutEntry(item.systemName);
+        const row = document.createElement("div");
+        row.className = item.defined ? "all-to-row" : "all-to-row is-undefined";
+
+        const addrEl = document.createElement("span");
+        addrEl.className = "all-to-addr";
+        addrEl.textContent = item.systemName;
+
+        const nameEl = document.createElement("span");
+        nameEl.className = "all-to-name";
+        nameEl.textContent = item.defined ? (item.userName || "Defined") : "Undefined";
+
+        const pill = document.createElement("span");
+        pill.className = "state-pill";
+        if (entry.state === 2) {
+          pill.classList.add("state-closed");
+          pill.textContent = "Closed";
+        } else if (entry.state === 4) {
+          pill.classList.add("state-thrown");
+          pill.textContent = "Thrown";
+        } else {
+          pill.textContent = "Unknown";
+        }
+
+        row.appendChild(addrEl);
+        row.appendChild(nameEl);
+        row.appendChild(pill);
+        row.addEventListener("click", () => toggleTurnout(item.systemName));
+
+        entry.statePills.push(pill);
+        if (item.userName) getOrCreateTurnoutEntry(item.userName).statePills.push(pill);
+        sbGridEl.appendChild(row);
+      });
+
+      sbBackdropEl.classList.add("open");
+    }
+
+    allTurnoutsBtnEl.addEventListener("click", openAllTurnouts);
+
+    function openRoster() {
+      if (isRosterOpen) { closeSwitchboard(); return; }
+      closeSwitchboard();
+      isRosterOpen = true;
+      rosterBtnEl.classList.add("active");
+      sbTitleEl.textContent = `Roster (${rosterList.length})`;
+      sbGridEl.className = "all-to-list";
+      sbGridEl.innerHTML = "";
+      throttleRegistry.forEach(entry => {
+        entry.speedEls.length = 0;
+        entry.dirEls.length = 0;
+      });
+
+      if (rosterList.length === 0) {
+        const emptyMsg = document.createElement("div");
+        emptyMsg.style.cssText = "padding: 16px; color: #9aa5b1; font-size: 13px;";
+        emptyMsg.textContent = "No locomotives found in roster.xml.";
+        sbGridEl.appendChild(emptyMsg);
+      } else {
+        rosterList.forEach(loco => {
+          const entry = getOrCreateThrottleEntry(loco.address);
+          const ui = formatThrottleState(entry.speed, entry.forward);
+
+          const row = document.createElement("div");
+          row.className = "roster-row";
+
+          const addrEl = document.createElement("span");
+          addrEl.className = "roster-addr";
+          addrEl.textContent = `#${loco.address}`;
+
+          const nameEl = document.createElement("div");
+          nameEl.className = "roster-name";
+          nameEl.textContent = loco.name;
+          if (loco.road) {
+            const subEl = document.createElement("span");
+            subEl.className = "roster-sub";
+            subEl.textContent = loco.road;
+            nameEl.appendChild(subEl);
+          }
+
+          const speedEl = document.createElement("span");
+          speedEl.className = "roster-metric";
+          speedEl.textContent = ui.speedText;
+
+          const dirEl = document.createElement("span");
+          dirEl.className = "roster-metric";
+          dirEl.textContent = ui.dirText;
+          if (ui.dirClass) dirEl.classList.add(ui.dirClass);
+
+          entry.speedEls.push(speedEl);
+          entry.dirEls.push(dirEl);
+
+          const actionsEl = document.createElement("div");
+          actionsEl.className = "roster-dock-actions";
+
+          const leftBtn = document.createElement("button");
+          leftBtn.className = "roster-arrow-btn";
+          leftBtn.title = "Dock on Left";
+          leftBtn.textContent = "◀";
+          leftBtn.addEventListener("click", () => {
+            openDockedThrottle(loco, "left");
+            closeSwitchboard();
+          });
+
+          const rightBtn = document.createElement("button");
+          rightBtn.className = "roster-arrow-btn";
+          rightBtn.title = "Dock on Right";
+          rightBtn.textContent = "▶";
+          rightBtn.addEventListener("click", () => {
+            openDockedThrottle(loco, "right");
+            closeSwitchboard();
+          });
+
+          actionsEl.appendChild(leftBtn);
+          actionsEl.appendChild(rightBtn);
+
+          row.appendChild(addrEl);
+          row.appendChild(nameEl);
+          row.appendChild(speedEl);
+          row.appendChild(dirEl);
+          row.appendChild(actionsEl);
+          sbGridEl.appendChild(row);
+        });
+      }
+
+      sbBackdropEl.classList.add("open");
+    }
+
+    rosterBtnEl.addEventListener("click", openRoster);
+
+    function openSwitchboard(idx) {
+      if (activeBoardIndex === idx) { closeSwitchboard(); return; }
+      closeSwitchboard();
+      activeBoardIndex = idx;
+      const board = switchboards.at(idx);
+      sbTitleEl.textContent = board.name;
+      sbGridEl.className = "";
+      sbGridEl.innerHTML = "";
+      turnoutRegistry.forEach(entry => { entry.domButtons.length = 0; });
+
+      board.switches.forEach(sw => {
+        const entry = getOrCreateTurnoutEntry(sw.systemName);
+        const btn = document.createElement("button");
+        btn.className = "sb-switch-btn";
+        const initialClass = getBoardButtonClass(entry.state, board);
+        if (initialClass) btn.classList.add(initialClass);
+
+        const mainLabel = document.createElement("span");
+        mainLabel.className = "sb-switch-main";
+        mainLabel.textContent = sw.userName || sw.systemName;
+
+        const subLabel = document.createElement("span");
+        subLabel.className = "sb-switch-sub";
+        subLabel.textContent = sw.userName ? sw.systemName : "Turnout";
+
+        btn.appendChild(mainLabel);
+        btn.appendChild(subLabel);
+        btn.addEventListener("click", () => toggleTurnout(sw.systemName));
+
+        const ref = { btn, board };
+        entry.domButtons.push(ref);
+        if (sw.userName) getOrCreateTurnoutEntry(sw.userName).domButtons.push(ref);
+        sbGridEl.appendChild(btn);
+      });
+
+      Array.from(sbButtonsEl.children).forEach((btn, i) => btn.classList.toggle("active", i === idx));
+      sbBackdropEl.classList.add("open");
+    }
+
+    sbBackdropEl.addEventListener("pointerdown", (e) => { if (e.target === sbBackdropEl) closeSwitchboard(); });
+    document.getElementById("sb-close-btn").addEventListener("click", closeSwitchboard);
+
+    function applyPowerState(state) {
+      trackPowerState = state;
+      powerBtnEl.classList.remove("power-on", "power-off");
+      if (state === 2) {
+        powerBtnEl.classList.add("power-on");
+        powerBtnEl.textContent = "Power: ON";
+      } else if (state === 4) {
+        powerBtnEl.classList.add("power-off");
+        powerBtnEl.textContent = "Power: OFF";
+      } else {
+        powerBtnEl.textContent = "Power: --";
+      }
+    }
+
+    powerBtnEl.addEventListener("click", () => {
+      if (!ws || ws.readyState !== WebSocket.OPEN) {
+        statusEl.textContent = "WebSocket not connected";
+        return;
+      }
+      // Send OFF (4) if currently ON (2), otherwise send ON (2)
+      const nextState = trackPowerState === 2 ? 4 : 2;
+      ws.send(JSON.stringify({
+        type: "power",
+        method: "post",
+        data: { state: nextState }
+      }));
+    });
+
+    estopBtnEl.addEventListener("click", () => {
+      if (!ws || ws.readyState !== WebSocket.OPEN) {
+        statusEl.textContent = "WebSocket not connected";
+        return;
+      }
+
+      // Collect all docked locomotives plus any moving locomotives seen via SlotBridge
+      const targetAddrs = new Set();
+      activeThrottles.forEach((_, addr) => targetAddrs.add(addr));
+      throttleRegistry.forEach((entry, addr) => {
+        if (entry.speed > 0) targetAddrs.add(addr);
+      });
+
+      targetAddrs.forEach(addr => {
+        applyThrottleState(addr, { speed: 0 });
+        sendThrottleCommand(addr, { speed: -1 });
+      });
+
+      statusEl.textContent = targetAddrs.size > 0
+        ? `E-STOP sent to ${targetAddrs.size} locomotive(s)`
+        : "E-STOP triggered";
+    });
+
+    function connectWebSocket() {
+      const proto = location.protocol === "https:" ? "wss:" : "ws:";
+      ws = new WebSocket(`${proto}//${location.host}/json/`);
+
+      ws.addEventListener("open", () => {
+        ws.send(JSON.stringify({ type: "railroad" }));
+
+        statusEl.textContent = `Connected (${turnoutRegistry.size} turnouts)`;
+        turnoutRegistry.forEach((_, name) => {
+          ws.send(JSON.stringify({ type: "turnout", data: { name } }));
+        });
+
+        // Subscribe to JMRI's global list of active throttles (covers JMRI, WiThrottle, & LocoNet)
+        ws.send(JSON.stringify({ type: "list", list: "throttles" }));
+
+        // Subscribe to LocoNet slot bridge memories for every roster locomotive
+        rosterList.forEach(loco => {
+          ws.send(JSON.stringify({ type: "memory", data: { name: `IMLOCO_${loco.address}` } }));
+        });
+
+        // Query initial Track Power state & subscribe to live updates
+        ws.send(JSON.stringify({ type: "power", data: {} }));
+
+        clearInterval(pingTimer);
+        pingTimer = setInterval(() => {
+          if (ws && ws.readyState === WebSocket.OPEN) {
+            ws.send(JSON.stringify({ type: "ping" }));
+          }
+        }, 15000);
+      });
+
+      ws.addEventListener("message", (event) => {
+        try {
+          const msg = JSON.parse(event.data);
+          const items = Array.isArray(msg) ? msg : new Array(msg);
+          items.forEach(item => {
+            if (!item || !item.data) return;
+
+            if (item.type === "hello" && item.data && item.data.railroad) {
+              document.title = `${item.data.railroad} — JMRI Web Touch Panel`;
+            } else if (item.type === "railroad" && item.data && item.data.name) {
+              document.title = `${item.data.name} — JMRI Web Touch Panel`;
+            } else if (item.type === "power") {
+              applyPowerState(item.data.state);
+            } else if (item.type === "turnout") {
+              if (item.data.name) applyTurnoutState(item.data.name, item.data.state);
+              if (item.data.userName) applyTurnoutState(item.data.userName, item.data.state);
+            } else if (item.type === "throttle") {
+              const rawAddr = item.data.address || String(item.data.throttle || "").replace(/^loco-/, "");
+              if (rawAddr) applyThrottleState(rawAddr, item.data);
+            } else if (item.type === "memory" && item.data.name) {
+              const name = String(item.data.name);
+              if (name.startsWith("IMLOCO_") && item.data.value) {
+                const addr = name.slice(7);
+                const parts = String(item.data.value).split(":");
+                if (parts.length === 2) {
+                  applyThrottleState(addr, {
+                    speed: parseFloat(parts.at(0)),
+                    forward: parts.at(1) === "1"
+                  });
+                }
+              }
+            }
+          });
+        } catch (err) {
+          console.error("WS parse error:", err);
+        }
+      });
+
+      ws.addEventListener("close", () => {
+        clearInterval(pingTimer);
+        statusEl.textContent = "Disconnected — reconnecting...";
+        setTimeout(connectWebSocket, 2000);
+      });
+    }
+
+    async function loadLayout() {
+      try {
+        // Fetch active JMRI railroad/profile name for the browser tab title
+        try {
+          const rrRes = await fetch("/json/railroad");
+          if (rrRes.ok) {
+            const rrData = await rrRes.json();
+            const rrName = (rrData && rrData.data && rrData.data.name) ? rrData.data.name.trim() : "";
+            if (rrName) {
+              document.title = `${rrName} — JMRI Web Touch Panel`;
+            }
+          }
+        } catch (_) {}
+
+        let xml = null;
+        let loadedFileName = PANEL_PARAM || "";
+
+        if (loadedFileName) {
+          const res = await fetch(`/prefs/${encodeURIComponent(loadedFileName)}`);
+          if (!res.ok) throw new Error(`HTTP ${res.status} fetching ${loadedFileName}`);
+          xml = new DOMParser().parseFromString(await res.text(), "application/xml");
+        } else {
+          // Scan /prefs/ directory listing for the first XML file containing a <LayoutEditor>
+          const dirRes = await fetch("/prefs/");
+          if (!dirRes.ok) throw new Error(`HTTP ${dirRes.status} listing /prefs/`);
+          const dirHtml = await dirRes.text();
+          const dirDoc = new DOMParser().parseFromString(dirHtml, "text/html");
+          const candidates = Array.from(dirDoc.querySelectorAll("a"))
+            .map(a => decodeURIComponent(a.getAttribute("href") || "").split("/").pop())
+            .filter(name => name.toLowerCase().endsWith(".xml") && name.toLowerCase() !== "roster.xml");
+
+          for (const fileName of candidates) {
+            try {
+              const res = await fetch(`/prefs/${encodeURIComponent(fileName)}`);
+              if (!res.ok) continue;
+              const parsed = new DOMParser().parseFromString(await res.text(), "application/xml");
+              if (parsed.querySelector("LayoutEditor")) {
+                xml = parsed;
+                loadedFileName = fileName;
+                break;
+              }
+            } catch (_) {}
+          }
+          if (!xml) throw new Error("No Layout Editor XML file found in /prefs/.");
+        }
+
+
+        const turnoutUserNames = new Map();
+        const turnoutSystemNames = new Map();
+        xml.querySelectorAll("turnouts > turnout").forEach(t => {
+          const sysEl = t.querySelector("systemName");
+          const sys = (sysEl ? sysEl.textContent : (t.getAttribute("systemName") || "")).trim();
+          const usrEl = t.querySelector("userName");
+          const usr = usrEl ? usrEl.textContent.trim() : "";
+          if (sys) {
+            turnoutUserNames.set(sys, usr);
+            if (usr) turnoutSystemNames.set(usr, sys);
+          }
+        });
+
+        // Build complete sequential turnout list (1 .. max defined address)
+        let prefix = "LT";
+        let maxTurnoutNum = 0;
+        turnoutUserNames.forEach((_, sys) => {
+          const m = sys.match(/^([A-Z]+)(\d+)$/);
+          if (m) {
+            prefix = m.at(1);
+            const num = parseInt(m.at(2), 10);
+            if (num > maxTurnoutNum) maxTurnoutNum = num;
+          }
+        });
+        for (let n = 1; n <= maxTurnoutNum; n++) {
+          const sysName = `${prefix}${n}`;
+          const defined = turnoutUserNames.has(sysName);
+          const userName = turnoutUserNames.get(sysName) || "";
+          allTurnoutRows.push({ systemName: sysName, userName, defined });
+          if (defined) {
+            getOrCreateTurnoutEntry(sysName);
+            if (userName) getOrCreateTurnoutEntry(userName);
+          }
+        }
+
+        xml.querySelectorAll("switchboardeditor").forEach((sbEl, idx) => {
+          const boardName = sbEl.getAttribute("name") || `Switchboard ${idx + 1}`;
+          const hideUnconnected = sbEl.getAttribute("hideunconnected") === "yes";
+          const prefix = sbEl.getAttribute("connection") || "I";
+          const bType = sbEl.getAttribute("type") || "T";
+          const minAddr = parseInt(sbEl.getAttribute("rangemin") || "1", 10);
+          const maxAddr = parseInt(sbEl.getAttribute("rangemax") || "0", 10);
+          const activeColor = (sbEl.getAttribute("activecolor") || "green").toLowerCase();
+          const inactiveColor = (sbEl.getAttribute("inactivecolor") || "red").toLowerCase();
+
+          const switches = new Array();
+          for (let addr = minAddr; addr <= maxAddr; addr++) {
+            const sysName = `${prefix}${bType}${addr}`;
+            const usrName = turnoutUserNames.get(sysName) || "";
+            if (hideUnconnected && !turnoutUserNames.has(sysName)) continue;
+            switches.push({ systemName: sysName, userName: usrName });
+            getOrCreateTurnoutEntry(sysName);
+            if (usrName) getOrCreateTurnoutEntry(usrName);
+          }
+
+          const boardIdx = switchboards.length;
+          switchboards.push({ name: boardName, switches, activeColor, inactiveColor });
+          const topBtn = document.createElement("button");
+          topBtn.className = "ui-btn";
+          topBtn.textContent = boardName;
+          topBtn.addEventListener("click", () => openSwitchboard(boardIdx));
+          sbButtonsEl.appendChild(topBtn);
+        });
+
+        const editors = Array.from(xml.querySelectorAll("LayoutEditor"));
+        const editor = editors.find(ed => ed.querySelector("tracksegment")) || editors.at(0);
+        if (!editor) throw new Error(`No <LayoutEditor> found in ${loadedFileName}.`);
+        const endpoints = new Map();
+        let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+        const updateBounds = (x, y) => {
+          if (isNaN(x) || isNaN(y)) return;
+          if (x < minX) minX = x; if (y < minY) minY = y;
+          if (x > maxX) maxX = x; if (y > maxY) maxY = y;
+        };
+
+        editor.querySelectorAll("positionablepoint").forEach(pt => {
+          const id = pt.getAttribute("ident");
+          const x = parseFloat(pt.getAttribute("x")), y = parseFloat(pt.getAttribute("y"));
+          endpoints.set(id, { x, y }); updateBounds(x, y);
+        });
+
+        const turnouts = new Array();
+        editor.querySelectorAll("layoutturnout").forEach(to => {
+          const ident = to.getAttribute("ident");
+          const xcen = parseFloat(to.getAttribute("xcen")), ycen = parseFloat(to.getAttribute("ycen"));
+          const turnoutName = to.getAttribute("turnoutname") || ident;
+          const xa = parseFloat(to.getAttribute("xa")), ya = parseFloat(to.getAttribute("ya"));
+          const xb = parseFloat(to.getAttribute("xb")), yb = parseFloat(to.getAttribute("yb"));
+          const xc = parseFloat(to.getAttribute("xc")), yc = parseFloat(to.getAttribute("yc"));
+          const xd = parseFloat(to.getAttribute("xd")), yd = parseFloat(to.getAttribute("yd"));
+
+          endpoints.set(ident, { x: xcen, y: ycen });
+          if (!isNaN(xa)) { endpoints.set(`${ident}:2`, { x: xa, y: ya }); endpoints.set(`${ident}:TURNOUT_A`, { x: xa, y: ya }); }
+          if (!isNaN(xb)) { endpoints.set(`${ident}:3`, { x: xb, y: yb }); endpoints.set(`${ident}:TURNOUT_B`, { x: xb, y: yb }); }
+          if (!isNaN(xc)) { endpoints.set(`${ident}:4`, { x: xc, y: yc }); endpoints.set(`${ident}:TURNOUT_C`, { x: xc, y: yc }); }
+          if (!isNaN(xd)) { endpoints.set(`${ident}:5`, { x: xd, y: yd }); endpoints.set(`${ident}:TURNOUT_D`, { x: xd, y: yd }); }
+          updateBounds(xcen, ycen);
+
+          const legEls = new Array();
+          new Array({ x: xa, y: ya }, { x: xb, y: yb }, { x: xc, y: yc }, { x: xd, y: yd }).forEach(leg => {
+            if (!isNaN(leg.x) && !isNaN(leg.y)) {
+              const legLine = createSvgEl("line", { x1: xcen, y1: ycen, x2: leg.x, y2: leg.y, class: "turnout-leg" });
+              turnoutTracksLayer.appendChild(legLine);
+              legEls.push(legLine);
+            }
+          });
+          turnouts.push({ ident, turnoutName, x: xcen, y: ycen, legs: legEls });
+        });
+
+        editor.querySelectorAll("layoutturntable").forEach(tt => {
+          const id = tt.getAttribute("ident");
+          const xcen = parseFloat(tt.getAttribute("xcen")), ycen = parseFloat(tt.getAttribute("ycen"));
+          const radius = parseFloat(tt.getAttribute("radius") || "25");
+          endpoints.set(id, { x: xcen, y: ycen }); updateBounds(xcen, ycen);
+          tracksLayer.appendChild(createSvgEl("circle", { cx: xcen, cy: ycen, r: radius, class: "track-line" }));
+          tt.querySelectorAll("raytrack").forEach(ray => {
+            const idx = ray.getAttribute("index");
+            const rad = (parseFloat(ray.getAttribute("angle") || "0") * Math.PI) / 180;
+            const rx = xcen + radius * Math.sin(rad), ry = ycen - radius * Math.cos(rad);
+            if (idx !== null) {
+              endpoints.set(`${id}:${50 + parseInt(idx, 10)}`, { x: rx, y: ry });
+              endpoints.set(`${id}:TURNTABLE_RAY_${idx}`, { x: rx, y: ry });
+            }
+          });
+        });
+
+        editor.querySelectorAll("tracksegment").forEach(seg => {
+          if (seg.getAttribute("hidden") === "yes") return;
+          const p1 = getEndpoint(endpoints, seg.getAttribute("connect1name"), seg.getAttribute("type1"));
+          const p2 = getEndpoint(endpoints, seg.getAttribute("connect2name"), seg.getAttribute("type2"));
+          if (!p1 || !p2) return;
+
+          const isMainline = seg.getAttribute("mainline") === "yes";
+          const isDashed = seg.getAttribute("dashed") === "yes";
+          const isArc = seg.getAttribute("arc") === "yes";
+          const isBezier = seg.getAttribute("bezier") === "yes";
+          let d = `M ${p1.x} ${p1.y} L ${p2.x} ${p2.y}`;
+
+          if (isBezier) {
+            const cps = Array.from(seg.querySelectorAll("controlpoint"))
+              .sort((a, b) => parseInt(a.getAttribute("index"), 10) - parseInt(b.getAttribute("index"), 10))
+              .map(cp => ({ x: parseFloat(cp.getAttribute("x")), y: parseFloat(cp.getAttribute("y")) }));
+            if (cps.length === 1) d = `M ${p1.x} ${p1.y} Q ${cps.at(0).x} ${cps.at(0).y}, ${p2.x} ${p2.y}`;
+            else if (cps.length >= 2) d = `M ${p1.x} ${p1.y} C ${cps.at(0).x} ${cps.at(0).y}, ${cps.at(1).x} ${cps.at(1).y}, ${p2.x} ${p2.y}`;
+          } else if (isArc) {
+            const angleDeg = parseFloat(seg.getAttribute("angle") || "90");
+            const flip = seg.getAttribute("flip") === "yes";
+            const chord = Math.hypot(p2.x - p1.x, p2.y - p1.y);
+            if (chord > 0 && angleDeg > 0 && angleDeg < 360) {
+              const radius = chord / (2 * Math.sin((angleDeg * Math.PI) / 360));
+              const largeArc = angleDeg > 180 ? 1 : 0;
+              const sweep = flip ? 0 : 1;
+              d = `M ${p1.x} ${p1.y} A ${radius} ${radius} 0 ${largeArc} ${sweep} ${p2.x} ${p2.y}`;
+            }
+          }
+
+          const classes = new Array("track-line");
+          if (isMainline) classes.push("track-mainline");
+          if (isDashed) classes.push("track-dashed");
+          tracksLayer.appendChild(createSvgEl("path", { d, class: classes.join(" ") }));
+        });
+
+        turnouts.forEach(to => {
+          const group = createSvgEl("g", { class: "turnout-group", transform: `translate(${to.x}, ${to.y})` });
+          const rect = createSvgEl("rect", { x: -22, y: -11, width: 44, height: 22, rx: 11, class: "turnout-btn-bg" });
+
+          const mappedSys = turnoutSystemNames.get(to.turnoutName);
+          const sysName = mappedSys || (turnoutUserNames.has(to.turnoutName) ? to.turnoutName : "");
+          const userName = mappedSys ? to.turnoutName : (turnoutUserNames.get(to.turnoutName) || "");
+
+          // Show the short system address (e.g., "LT1") inside the button pill
+          const addrText = createSvgEl("text", { class: "turnout-label" });
+          addrText.textContent = sysName || to.turnoutName;
+
+          group.appendChild(rect);
+          group.appendChild(addrText);
+
+          // Show the descriptive user name on a lower layer so pills always render on top
+          if (userName && userName !== addrText.textContent) {
+            const nameText = createSvgEl("text", {
+              x: to.x,
+              y: to.y - 16,
+              class: "turnout-user-label"
+            });
+            nameText.textContent = userName;
+            turnoutNamesLayer.appendChild(nameText);
+          }
+
+          const entry = getOrCreateTurnoutEntry(to.turnoutName);
+          entry.svgGroups.push(group); entry.svgLegs.push(...to.legs);
+          if (mappedSys) {
+            const sysEntry = getOrCreateTurnoutEntry(mappedSys);
+            sysEntry.svgGroups.push(group); sysEntry.svgLegs.push(...to.legs);
+          }
+
+          let downPos = null;
+          group.addEventListener("pointerdown", (e) => { downPos = { x: e.clientX, y: e.clientY }; });
+          group.addEventListener("pointerup", (e) => {
+            if (!downPos) return;
+            if (Math.hypot(e.clientX - downPos.x, e.clientY - downPos.y) < 10) toggleTurnout(to.turnoutName);
+            downPos = null;
+          });
+          turnoutsLayer.appendChild(group);
+        });
+
+        if (isFinite(minX)) {
+          const pad = 60;
+          svgEl.setAttribute("viewBox", `${minX - pad} ${minY - pad} ${(maxX - minX) + pad * 2} ${(maxY - minY) + pad * 2}`);
+        }
+
+        // Load JMRI Roster entries from /prefs/roster.xml
+        try {
+          const rRes = await fetch(ROSTER_URL);
+          if (rRes.ok) {
+            const rXml = new DOMParser().parseFromString(await rRes.text(), "application/xml");
+            rXml.querySelectorAll("roster > locomotive").forEach(loco => {
+              const name = (loco.getAttribute("id") || "Unknown Loco").trim();
+              const address = (loco.getAttribute("dccAddress") || "0").trim();
+              const roadName = (loco.getAttribute("roadName") || "").trim();
+              const roadNumber = (loco.getAttribute("roadNumber") || "").trim();
+              const road = new Array(roadName, roadNumber).filter(Boolean).join(" #");
+              const fileName = (loco.getAttribute("fileName") || "").trim();
+              rosterList.push({ name, address, road, fileName });
+            });
+            rosterList.sort((a, b) => parseInt(a.address, 10) - parseInt(b.address, 10));
+          }
+        } catch (rErr) {
+          console.warn("Could not load roster.xml:", rErr);
+        }
+
+        connectWebSocket();
+      } catch (err) {
+        console.error(err);
+        statusEl.textContent = `Error: ${err.message}`;
+      }
+    }
+    loadLayout();
+  </script>
+</body>
+</html>
