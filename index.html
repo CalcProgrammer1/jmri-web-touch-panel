@@ -645,6 +645,7 @@
     // Draft selections while creating a consist: Map<address, "normal" | "reverse">
     const draftConsistMembers = new Map();
     let draftConsistName = "";
+    let draftConsistNameManual = false;
 
     const dockLeftEl = document.getElementById("throttle-dock-left");
     const dockRightEl = document.getElementById("throttle-dock-right");
@@ -1512,6 +1513,7 @@
         newBtn.addEventListener("click", () => {
           draftConsistMembers.clear();
           draftConsistName = "";
+          draftConsistNameManual = false;
           isConsistBuilderOpen = true;
           openRoster(true);
         });
@@ -1533,6 +1535,7 @@
         nameInput.value = draftConsistName;
         nameInput.addEventListener("input", () => {
           draftConsistName = nameInput.value;
+          draftConsistNameManual = draftConsistName.trim().length > 0;
         });
 
         const saveBtn = document.createElement("button");
@@ -1568,6 +1571,7 @@
           isConsistBuilderOpen = false;
           draftConsistMembers.clear();
           draftConsistName = "";
+          draftConsistNameManual = false;
           openRoster(true);
         });
 
@@ -1579,6 +1583,7 @@
           isConsistBuilderOpen = false;
           draftConsistMembers.clear();
           draftConsistName = "";
+          draftConsistNameManual = false;
           openRoster(true);
         });
 
@@ -1683,6 +1688,13 @@
               if (cur === "off") draftConsistMembers.set(addrKey, "normal");
               else if (cur === "normal") draftConsistMembers.set(addrKey, "reverse");
               else draftConsistMembers.delete(addrKey);
+
+              if (!draftConsistNameManual) {
+                const newHeadAddr = draftConsistMembers.size > 0
+                  ? draftConsistMembers.keys().next().value
+                  : "";
+                draftConsistName = newHeadAddr ? String(newHeadAddr) : "";
+              }
               openRoster(true);
             });
             actionsEl.appendChild(toggleBtn);
