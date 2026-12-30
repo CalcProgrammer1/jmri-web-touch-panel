@@ -114,7 +114,8 @@ class ConsistBridge(java.beans.PropertyChangeListener, jmri.ConsistListListener)
                     for m in members:
                         mNum = int(m["address"])
                         mAddr = jmri.DccLocoAddress(mNum, mNum >= 128)
-                        consist.add(mAddr, not bool(m.get("reverse", False)))
+                        # restore() adds to JMRI Consist Tool & consist.xml without acquiring a LocoNet throttle
+                        consist.restore(mAddr, not bool(m.get("reverse", False)))
                     self.writeCleanConsistFile()
             elif action == "remove_loco":
                 remAddrStr = str(cmd.get("address") or "").strip()
@@ -135,7 +136,7 @@ class ConsistBridge(java.beans.PropertyChangeListener, jmri.ConsistListListener)
                                 for a in memberAddrs
                                 if a.getNumber() != remNum
                             ]
-                            # Use the exact Java DccLocoAddress key from getConsistList()
+                            c.dispose()
                             self.cm.delConsist(addr)
                             if len(remaining) >= 2:
                                 newLeadAddr = remaining[0][0]
@@ -143,7 +144,7 @@ class ConsistBridge(java.beans.PropertyChangeListener, jmri.ConsistListListener)
                                 newConsist.setConsistType(jmri.Consist.ADVANCED_CONSIST)
                                 newConsist.setConsistID(cId)
                                 for mAddrObj, isNorm in remaining:
-                                    newConsist.add(mAddrObj, isNorm)
+                                    newConsist.restore(mAddrObj, isNorm)
                             self.writeCleanConsistFile()
                             break
             self.publishConsists()
