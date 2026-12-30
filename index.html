@@ -1391,22 +1391,18 @@
     sbBackdropEl.addEventListener("pointerdown", (e) => { if (e.target === sbBackdropEl) closeSwitchboard(); });
     document.getElementById("sb-close-btn").addEventListener("click", closeSwitchboard);
 
-    let isIdleEstop = false;
-
     function applyPowerState(state) {
       trackPowerState = state;
       powerBtnEl.classList.remove("power-on", "power-off");
       if (state === 2) {
-        isIdleEstop = false;
         powerBtnEl.classList.add("power-on");
         powerBtnEl.textContent = "Power: ON";
-      } else if (state === 4) {
-        isIdleEstop = false;
-        powerBtnEl.classList.add("power-off");
-        powerBtnEl.textContent = "Power: OFF";
-      } else if (state === 8 || (state === 0 && isIdleEstop)) {
+      } else if (state === 8) {
         powerBtnEl.classList.add("power-on");
         powerBtnEl.textContent = "Power: ON (Idle)";
+      } else if (state === 4) {
+        powerBtnEl.classList.add("power-off");
+        powerBtnEl.textContent = "Power: OFF";
       } else {
         powerBtnEl.textContent = "Power: --";
       }
@@ -1512,6 +1508,7 @@
         ws.send(JSON.stringify({ type: "railroad" }));
         ws.send(JSON.stringify({ type: "time" }));
         ws.send(JSON.stringify({ type: "memory", data: { name: "IMCURRENTTIME" } }));
+        ws.send(JSON.stringify({ type: "memory", data: { name: "IMPOWER" } }));
         ws.send(JSON.stringify({ type: "power", data: {} }));
 ;
         turnoutRegistry.forEach((_, name) => {
@@ -1552,8 +1549,10 @@
             } else if (item.type === "time" && item.data) {
               fastClockPaused = (item.data.state === 4);
               updateStatusDisplay();
-            } else if (item.type === "power") {
-              applyPowerState(item.data.state);
+            } else if (item.type === "power" && item.data && typeof item.data.state === "number") {
+              if (item.data.state !== 0 || trackPowerState !== 8) {
+                applyPowerState(item.data.state);
+              }
             } else if (item.type === "turnout") {
               if (item.data.name) applyTurnoutState(item.data.name, item.data.state);
               if (item.data.userName) applyTurnoutState(item.data.userName, item.data.state);
@@ -1565,6 +1564,9 @@
               if (name === "IMCURRENTTIME" && item.data.value) {
                 fastClockText = String(item.data.value).trim();
                 updateStatusDisplay();
+              }
+              if (name === "IMPOWER" && item.data.value !== null && item.data.value !== undefined) {
+                applyPowerState(parseInt(String(item.data.value), 10));
               }
               if (name.startsWith("IMLOCO_") && item.data.value) {
                 const addr = name.slice(7);

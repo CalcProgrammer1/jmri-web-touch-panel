@@ -14,6 +14,17 @@ class EStopTrigger(java.beans.PropertyChangeListener):
             self.tc.sendLocoNetMessage(msg)
             event.getSource().setValue("0")
 
+class PowerStateBridge(java.beans.PropertyChangeListener):
+    def __init__(self, memMgr, pm):
+        self.mem = memMgr.provideMemory("IMPOWER")
+        self.pm = pm
+        self.mem.setValue(str(pm.getPower()))
+        pm.addPropertyChangeListener(self)
+
+    def propertyChange(self, event):
+        if str(event.getPropertyName()).lower() == "power":
+            self.mem.setValue(str(self.pm.getPower()))
+
 class FastLocoNetBridge(jmri.jmrix.loconet.LocoNetListener, jmri.jmrix.loconet.SlotListener):
     def __init__(self):
         self.memMgr = jmri.InstanceManager.getDefault(jmri.MemoryManager)
@@ -33,6 +44,10 @@ class FastLocoNetBridge(jmri.jmrix.loconet.LocoNetListener, jmri.jmrix.loconet.S
         estopMem = self.memMgr.provideMemory("IMESTOP")
         estopMem.setValue("0")
         estopMem.addPropertyChangeListener(EStopTrigger(self.tc))
+
+        pm = jmri.InstanceManager.getNullableDefault(jmri.PowerManager)
+        if pm is not None:
+            PowerStateBridge(self.memMgr, pm)
 
         # 1. Pre-create IMLOCO_<addr> memories for every roster entry
         for entry in Roster.getDefault().getAllEntries():
@@ -128,5 +143,12 @@ class FastLocoNetBridge(jmri.jmrix.loconet.LocoNetListener, jmri.jmrix.loconet.S
             if addr > 0:
                 rawSpd = self.slotSpd.get(slotNum, 0)
                 self.publish(addr, rawSpd, isFwd)
+        # 0x85 = OPC_IDLE (8), 0x83 = OPC_GPON (2), 0x82 = OPC_GPOFF (4)
+        elif op == 0x85:
+            self.memMgr.provideMemory("IMPOWER").setValue("8")
+        elif op == 0x83:
+            self.memMgr.provideMemory("IMPOWER").setValue("2")
+        elif op == 0x82:
+            self.memMgr.provideMemory("IMPOWER").setValue("4")
 
 FastLocoNetBridge()
