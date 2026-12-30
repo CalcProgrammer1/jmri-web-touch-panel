@@ -1,6 +1,18 @@
+import java.beans
 import jmri
 from jmri.jmrit.roster import Roster
 from javax.swing import Timer
+
+class EStopTrigger(java.beans.PropertyChangeListener):
+    def __init__(self, tc):
+        self.tc = tc
+    def propertyChange(self, event):
+        if str(event.getNewValue()) == "1":
+            # Send LocoNet OPC_IDLE (0x85) -> Global DCC Emergency Stop without allocating any slots
+            msg = jmri.jmrix.loconet.LocoNetMessage(2)
+            msg.setOpCode(0x85)
+            self.tc.sendLocoNetMessage(msg)
+            event.getSource().setValue("0")
 
 class FastLocoNetBridge(jmri.jmrix.loconet.LocoNetListener, jmri.jmrix.loconet.SlotListener):
     def __init__(self):
@@ -17,6 +29,11 @@ class FastLocoNetBridge(jmri.jmrix.loconet.LocoNetListener, jmri.jmrix.loconet.S
         self.slotSpd = {}
         self.slotFwd = {}
 
+        # Register IMESTOP trigger after self.memMgr and self.tc are initialized
+        estopMem = self.memMgr.provideMemory("IMESTOP")
+        estopMem.setValue("0")
+        estopMem.addPropertyChangeListener(EStopTrigger(self.tc))
+
         # 1. Pre-create IMLOCO_<addr> memories for every roster entry
         for entry in Roster.getDefault().getAllEntries():
             addrStr = entry.getDccAddress()
@@ -27,19 +44,19 @@ class FastLocoNetBridge(jmri.jmrix.loconet.LocoNetListener, jmri.jmrix.loconet.S
         self.slotMgr.addSlotListener(self)
         self.tc.addLocoNetListener(0xFF, self)
 
-        # 3. Read any slots already cached in JMRI
-        for s in range(1, 120):
+        # 3. Read any slots already cached in JMRI (DB150 has 22 slots: 1..22)
+        for s in range(1, 23):
             slot = self.slotMgr.slot(s)
             if slot is not None and slot.locoAddr() > 0:
                 self.notifyChangedSlot(slot)
 
-        # 4. Pace OPC_RQ_SL_DATA (0xBB) queries across slots 1..119 to read command station state
+        # 4. Pace OPC_RQ_SL_DATA (0xBB) queries across slots 1..22 to read command station state
         self.scanSlot = 1
         self.scanTimer = Timer(20, self.pollNextSlot)
         self.scanTimer.start()
 
     def pollNextSlot(self, event):
-        if self.scanSlot >= 120:
+        if self.scanSlot >= 23:
             self.scanTimer.stop()
             return
         msg = jmri.jmrix.loconet.LocoNetMessage(4)

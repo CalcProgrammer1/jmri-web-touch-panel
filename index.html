@@ -1391,15 +1391,22 @@
     sbBackdropEl.addEventListener("pointerdown", (e) => { if (e.target === sbBackdropEl) closeSwitchboard(); });
     document.getElementById("sb-close-btn").addEventListener("click", closeSwitchboard);
 
+    let isIdleEstop = false;
+
     function applyPowerState(state) {
       trackPowerState = state;
       powerBtnEl.classList.remove("power-on", "power-off");
       if (state === 2) {
+        isIdleEstop = false;
         powerBtnEl.classList.add("power-on");
         powerBtnEl.textContent = "Power: ON";
       } else if (state === 4) {
+        isIdleEstop = false;
         powerBtnEl.classList.add("power-off");
         powerBtnEl.textContent = "Power: OFF";
+      } else if (state === 8 || (state === 0 && isIdleEstop)) {
+        powerBtnEl.classList.add("power-on");
+        powerBtnEl.textContent = "Power: ON (Idle)";
       } else {
         powerBtnEl.textContent = "Power: --";
       }
@@ -1425,22 +1432,46 @@
         return;
       }
 
-      // Collect all docked locomotives plus any moving locomotives seen via SlotBridge
-      const targetAddrs = new Set();
-      activeThrottles.forEach((_, addr) => targetAddrs.add(addr));
-      throttleRegistry.forEach((entry, addr) => {
-        if (entry.speed > 0) targetAddrs.add(addr);
-      });
-
-      targetAddrs.forEach(addr => {
+      // Only send E-STOP to locomotives already acquired by this web app so we never allocate extra DB150 slots
+      activeThrottles.forEach((_, addr) => {
         applyThrottleState(addr, { speed: 0 });
         sendThrottleCommand(addr, { speed: -1 });
       });
 
-      statusEl.textContent = targetAddrs.size > 0
-        ? `E-STOP sent to ${targetAddrs.size} locomotive(s)`
-        : "E-STOP triggered";
+      statusEl.textContent = activeThrottles.size > 0
+        ? `E-STOP sent to ${activeThrottles.size} active throttle(s)`
+        : "E-STOP (no web throttles active)";
+
+      // Trigger global LocoNet OPC_IDLE (0x85) via SlotBridge without allocating any DB150 slots
+      isIdleEstop = true;
+      ws.send(JSON.stringify({
+        type: "memory",
+        method: "post",
+        data: { name: "IMESTOP", value: "1" }
+      }));
+
+      ws.send(JSON.stringify({
+        type: "memory",
+        method: "post",
+        data: { name: "IMESTOP", value: "1" }
+      }));
     });
+
+    function releaseAllWebThrottles() {
+      if (!ws || ws.readyState !== WebSocket.OPEN) return;
+      activeThrottles.forEach((card, key) => {
+        getConsistMembersForAddress(key).forEach(m => {
+          ws.send(JSON.stringify({
+            type: "throttle",
+            method: "post",
+            data: { throttle: `web-${m.address}`, release: null }
+          }));
+        });
+      });
+    }
+
+    window.addEventListener("beforeunload", releaseAllWebThrottles);
+    window.addEventListener("pagehide", releaseAllWebThrottles);
 
     function formatFastClock(isoStr, rate, state) {
       if (!isoStr) return "";
