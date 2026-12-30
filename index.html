@@ -258,7 +258,56 @@
       justify-content: center;
     }
     .roster-arrow-btn:active { filter: brightness(1.2); }
-
+    .consist-badge {
+      display: inline-block;
+      margin-left: 6px;
+      padding: 2px 6px;
+      border-radius: 5px;
+      font-size: 10px;
+      font-weight: 700;
+      background: rgba(14, 116, 144, 0.35);
+      border: 1px solid #38bec9;
+      color: #67e8f9;
+      vertical-align: middle;
+    }
+    .consist-bar {
+      padding: 10px 12px;
+      background: #21262e;
+      border-bottom: 1px solid #2c333d;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+    }
+    .consist-input {
+      background: #121417;
+      border: 1px solid #434c59;
+      color: #f8fafc;
+      padding: 7px 10px;
+      border-radius: 7px;
+      font-size: 13px;
+      width: 155px;
+    }
+    .consist-member-toggle {
+      padding: 6px 10px;
+      border-radius: 7px;
+      font-size: 12px;
+      font-weight: 700;
+      border: 1px solid #4b5563;
+      background: #1a1e24;
+      color: #9aa5b1;
+      cursor: pointer;
+    }
+    .consist-member-toggle.dir-norm {
+      background: rgba(20, 83, 45, 0.85);
+      border-color: #22c55e;
+      color: #dcfce7;
+    }
+    .consist-member-toggle.dir-rev {
+      background: rgba(146, 64, 14, 0.85);
+      border-color: #f59e0b;
+      color: #fef3c7;
+    }
     /* Left & Right Docked Throttle Rails */
     .throttle-dock {
       position: fixed;
@@ -547,10 +596,21 @@
     const rosterBtnEl = document.getElementById("roster-btn");
     const rosterList = new Array();
 
+    const CONSIST_URL = "/prefs/roster/consist.xml";
+    // Maps consistId (string) -> { id: string, members: Array<{ address: string, name: string, reverse: boolean }> }
+    const consistMap = new Map();
+    // Maps loco dccAddress (string) -> { consistId: string, reverse: boolean }
+    const locoConsistLookup = new Map();
+    let isConsistBuilderOpen = false;
+    // Draft selections while creating a consist: Map<address, "normal" | "reverse">
+    const draftConsistMembers = new Map();
+
     const dockLeftEl = document.getElementById("throttle-dock-left");
     const dockRightEl = document.getElementById("throttle-dock-right");
     // Maps DCC address (string) -> { address, name, side, throttleId, cardEl, fillEl, thumbEl, readoutEl, revBtn, fwdBtn }
     const activeThrottles = new Map();
+        // Unique session prefix so JMRI never reuses a stale cached JsonThrottle after release
+    const THROTTLE_SESSION = Date.now().toString(36);
     const estopBtnEl = document.getElementById("estop-btn");
     const toolbarPillEl = document.getElementById("toolbar-pill");
     const toolbarCollapseBtnEl = document.getElementById("toolbar-collapse-btn");
@@ -647,6 +707,55 @@
         });
       }
       return turnoutRegistry.get(name);
+    }
+
+    function rebuildConsistLookup() {
+      locoConsistLookup.clear();
+      consistMap.forEach(c => {
+        c.members.forEach(m => {
+          locoConsistLookup.set(String(m.address), {
+            consistId: c.id,
+            reverse: Boolean(m.reverse)
+          });
+        });
+      });
+    }
+
+    function saveCustomConsists() {
+      try {
+        localStorage.setItem("jmri_web_consists", JSON.stringify(Array.from(consistMap.values())));
+      } catch (_) {}
+    }
+
+    function loadSavedCustomConsists() {
+      try {
+        const raw = localStorage.getItem("jmri_web_consists");
+        if (!raw) return;
+        const arr = JSON.parse(raw);
+        if (Array.isArray(arr)) {
+          arr.forEach(c => {
+            if (c && c.id && Array.isArray(c.members) && c.members.length >= 2) {
+              consistMap.set(String(c.id), c);
+            }
+          });
+          rebuildConsistLookup();
+        }
+      } catch (_) {}
+    }
+
+    function getConsistMembersForAddress(address) {
+      const key = String(address);
+      const info = locoConsistLookup.get(key);
+      if (!info) return new Array({ address: key, reverse: false });
+      const consist = consistMap.get(info.consistId);
+      if (!consist || consist.members.length === 0) {
+        return new Array({ address: key, reverse: false });
+      }
+      const leadReversed = info.reverse;
+      return consist.members.map(m => ({
+        address: String(m.address),
+        reverse: Boolean(m.reverse) !== leadReversed
+      }));
     }
 
     let scale = 1, panX = 0, panY = 0;
@@ -808,19 +917,34 @@
       }
     }
 
+    function getThrottleIdForAddr(addr) {
+      return `web-${THROTTLE_SESSION}-${addr}`;
+    }
+
     function sendThrottleCommand(address, payload) {
       if (!ws || ws.readyState !== WebSocket.OPEN) {
         statusEl.textContent = "WebSocket not connected";
         return;
       }
-      const key = String(address);
-      const card = activeThrottles.get(key);
-      const throttleId = card ? card.throttleId : `web-${key}`;
-      ws.send(JSON.stringify({
-        type: "throttle",
-        method: "post",
-        data: Object.assign({ throttle: throttleId, address: parseInt(key, 10) }, payload)
-      }));
+      const members = getConsistMembersForAddress(address);
+      members.forEach(m => {
+        const memberPayload = Object.assign({}, payload);
+        if (typeof memberPayload.forward === "boolean" && m.reverse) {
+          memberPayload.forward = !memberPayload.forward;
+        }
+        // Keep headlight (F0) on the lead unit only; send speed/direction/other functions to all units
+        if (typeof memberPayload.F0 === "boolean" && m.address !== String(address)) {
+          return;
+        }
+        ws.send(JSON.stringify({
+          type: "throttle",
+          method: "post",
+          data: Object.assign({
+            throttle: getThrottleIdForAddr(m.address),
+            address: parseInt(m.address, 10)
+          }, memberPayload)
+        }));
+      });
     }
 
     function releaseThrottle(address) {
@@ -828,15 +952,33 @@
       const card = activeThrottles.get(key);
       if (!card) return;
       if (ws && ws.readyState === WebSocket.OPEN) {
-        ws.send(JSON.stringify({
-          type: "throttle",
-          method: "post",
-          data: { throttle: card.throttleId, release: null }
-        }));
+        getConsistMembersForAddress(key).forEach(m => {
+          ws.send(JSON.stringify({
+            type: "throttle",
+            method: "post",
+            data: { throttle: getThrottleIdForAddr(m.address), release: null }
+          }));
+        });
       }
       card.cardEl.remove();
       activeThrottles.delete(key);
     }
+
+    function releaseAllWebThrottles() {
+      if (!ws || ws.readyState !== WebSocket.OPEN) return;
+      activeThrottles.forEach((_, key) => {
+        getConsistMembersForAddress(key).forEach(m => {
+          ws.send(JSON.stringify({
+            type: "throttle",
+            method: "post",
+            data: { throttle: getThrottleIdForAddr(m.address), release: null }
+          }));
+        });
+      });
+    }
+
+    window.addEventListener("beforeunload", releaseAllWebThrottles);
+    window.addEventListener("pagehide", releaseAllWebThrottles);
 
     function openDockedThrottle(loco, side) {
       const key = String(loco.address);
@@ -847,8 +989,7 @@
         (side === "left" ? dockLeftEl : dockRightEl).appendChild(existing.cardEl);
         return;
       }
-
-      const throttleId = `web-${key}`;
+      const throttleId = getThrottleIdForAddr(key);
       const entry = getOrCreateThrottleEntry(key);
       const initialPct = Math.round(entry.speed * 100);
 
@@ -864,12 +1005,19 @@
 
       const headerEl = document.createElement("div");
       headerEl.className = "th-header";
+      const consistInfo = locoConsistLookup.get(key);
+      const consistObj = consistInfo ? consistMap.get(consistInfo.consistId) : null;
+
       const addrEl = document.createElement("div");
       addrEl.className = "th-addr";
-      addrEl.textContent = `#${loco.address}`;
+      addrEl.textContent = consistObj
+        ? `#${consistObj.leadAddress} (MU)`
+        : `#${loco.address}`;
+
       const nameEl = document.createElement("div");
       nameEl.className = "th-name";
-      nameEl.textContent = loco.name;
+      nameEl.textContent = consistObj ? consistObj.id : loco.name;
+
       headerEl.appendChild(addrEl);
       headerEl.appendChild(nameEl);
 
@@ -994,10 +1142,15 @@
 
       // Acquire locomotive slot in JMRI JSON throttle service
       if (ws && ws.readyState === WebSocket.OPEN) {
-        ws.send(JSON.stringify({
-          type: "throttle",
-          data: { throttle: throttleId, address: parseInt(key, 10) }
-        }));
+        getConsistMembersForAddress(key).forEach(m => {
+          ws.send(JSON.stringify({
+            type: "throttle",
+            data: {
+              throttle: getThrottleIdForAddr(m.address),
+              address: parseInt(m.address, 10)
+            }
+          }));
+        });
       }
     }
 
@@ -1016,6 +1169,7 @@
       isAllTurnoutsOpen = false;
       isLightsOpen = false;
       isRosterOpen = false;
+      isConsistBuilderOpen = false;
       activeFnAddress = null;
       sbBackdropEl.classList.remove("open");
       allTurnoutsBtnEl.classList.remove("active");
@@ -1260,8 +1414,10 @@
     lightsBtnEl.addEventListener("click", openLights);
 
     function openRoster() {
-      if (isRosterOpen) { closeSwitchboard(); return; }
+      if (isRosterOpen && !isConsistBuilderOpen) { closeSwitchboard(); return; }
+      const keepBuilder = isConsistBuilderOpen;
       closeSwitchboard();
+      isConsistBuilderOpen = keepBuilder;
       isRosterOpen = true;
       rosterBtnEl.classList.add("active");
       sbTitleEl.textContent = `Roster (${rosterList.length})`;
@@ -1272,6 +1428,108 @@
         entry.dirEls.length = 0;
       });
 
+      const bar = document.createElement("div");
+      bar.className = "consist-bar";
+
+      if (!isConsistBuilderOpen) {
+        const newBtn = document.createElement("button");
+        newBtn.className = "ui-btn";
+        newBtn.style.cssText = "padding:6px 12px; font-size:12px;";
+        newBtn.textContent = "+ New Consist";
+        newBtn.addEventListener("click", () => {
+          draftConsistMembers.clear();
+          isConsistBuilderOpen = true;
+          openRoster();
+        });
+        bar.appendChild(newBtn);
+
+        consistMap.forEach(c => {
+          const delBtn = document.createElement("button");
+          delBtn.className = "ui-btn";
+          delBtn.style.cssText = "padding:5px 10px; font-size:11px; border-color:#ef4444; color:#fca5a5;";
+          delBtn.textContent = `Break ${c.id} (${c.members.length})`;
+          delBtn.addEventListener("click", () => {
+            const leadAddr = c.leadAddress || (c.members.at(0) ? c.members.at(0).address : "0");
+
+            // Release any open web throttle cards for members of this consist so JMRI clears stale throttle handles
+            c.members.forEach(m => {
+              if (activeThrottles.has(String(m.address))) {
+                releaseThrottle(String(m.address));
+              }
+            });
+
+            consistMap.delete(c.id);
+            rebuildConsistLookup();
+            openRoster();
+
+            if (ws && ws.readyState === WebSocket.OPEN) {
+              ws.send(JSON.stringify({
+                type: "memory",
+                method: "post",
+                data: {
+                  name: "IMCONSIST_CMD",
+                  value: JSON.stringify({ action: "delete", id: c.id, leadAddress: leadAddr })
+                }
+              }));
+            }
+          });
+          bar.appendChild(delBtn);
+        });
+      } else {
+        const nameInput = document.createElement("input");
+        nameInput.className = "consist-input";
+        nameInput.placeholder = "Consist Name / ID";
+
+        const saveBtn = document.createElement("button");
+        saveBtn.className = "roster-throttle-btn";
+        saveBtn.textContent = "Save Consist";
+        saveBtn.addEventListener("click", () => {
+          if (draftConsistMembers.size < 2) {
+            statusEl.textContent = "Select at least 2 locomotives for a consist";
+            return;
+          }
+          const members = new Array();
+          draftConsistMembers.forEach((dir, addr) => {
+            const locoObj = rosterList.find(l => String(l.address) === String(addr));
+            members.push({
+              address: String(addr),
+              name: locoObj ? locoObj.name : `#${addr}`,
+              reverse: dir === "reverse"
+            });
+          });
+          const cid = nameInput.value.trim() || `MU-${members.at(0).address}`;
+          if (ws && ws.readyState === WebSocket.OPEN) {
+            ws.send(JSON.stringify({
+              type: "memory",
+              method: "post",
+              data: {
+                name: "IMCONSIST_CMD",
+                value: JSON.stringify({ action: "create", id: cid, members })
+              }
+            }));
+          }
+
+          isConsistBuilderOpen = false;
+          draftConsistMembers.clear();
+          openRoster();
+        });
+
+        const cancelBtn = document.createElement("button");
+        cancelBtn.className = "ui-btn";
+        cancelBtn.style.cssText = "padding:6px 10px; font-size:12px;";
+        cancelBtn.textContent = "Cancel";
+        cancelBtn.addEventListener("click", () => {
+          isConsistBuilderOpen = false;
+          draftConsistMembers.clear();
+          openRoster();
+        });
+
+        bar.appendChild(nameInput);
+        bar.appendChild(saveBtn);
+        bar.appendChild(cancelBtn);
+      }
+      sbGridEl.appendChild(bar);
+
       if (rosterList.length === 0) {
         const emptyMsg = document.createElement("div");
         emptyMsg.style.cssText = "padding: 16px; color: #9aa5b1; font-size: 13px;";
@@ -1281,6 +1539,7 @@
         rosterList.forEach(loco => {
           const entry = getOrCreateThrottleEntry(loco.address);
           const ui = formatThrottleState(entry.speed, entry.forward);
+          const cInfo = locoConsistLookup.get(String(loco.address));
 
           const row = document.createElement("div");
           row.className = "roster-row";
@@ -1292,10 +1551,19 @@
           const nameEl = document.createElement("div");
           nameEl.className = "roster-name";
           nameEl.textContent = loco.name;
-          if (loco.road) {
+
+          if (cInfo || loco.road) {
             const subEl = document.createElement("span");
             subEl.className = "roster-sub";
-            subEl.textContent = loco.road;
+            if (cInfo) {
+              const badge = document.createElement("span");
+              badge.className = "consist-badge";
+              badge.textContent = cInfo.reverse ? `MU: ${cInfo.consistId} (Rev)` : `MU: ${cInfo.consistId}`;
+              subEl.appendChild(badge);
+            }
+            if (loco.road) {
+              subEl.appendChild(document.createTextNode(loco.road));
+            }
             nameEl.appendChild(subEl);
           }
 
@@ -1314,26 +1582,49 @@
           const actionsEl = document.createElement("div");
           actionsEl.className = "roster-dock-actions";
 
-          const leftBtn = document.createElement("button");
-          leftBtn.className = "roster-arrow-btn";
-          leftBtn.title = "Dock on Left";
-          leftBtn.textContent = "◀";
-          leftBtn.addEventListener("click", () => {
-            openDockedThrottle(loco, "left");
-            closeSwitchboard();
-          });
+          if (isConsistBuilderOpen) {
+            const state = draftConsistMembers.get(String(loco.address)) || "off";
+            const toggleBtn = document.createElement("button");
+            toggleBtn.className = "consist-member-toggle";
+            if (state === "normal") {
+              toggleBtn.classList.add("dir-norm");
+              toggleBtn.textContent = "Fwd";
+            } else if (state === "reverse") {
+              toggleBtn.classList.add("dir-rev");
+              toggleBtn.textContent = "Rev";
+            } else {
+              toggleBtn.textContent = "+ Add";
+            }
+            toggleBtn.addEventListener("click", () => {
+              const cur = draftConsistMembers.get(String(loco.address)) || "off";
+              if (cur === "off") draftConsistMembers.set(String(loco.address), "normal");
+              else if (cur === "normal") draftConsistMembers.set(String(loco.address), "reverse");
+              else draftConsistMembers.delete(String(loco.address));
+              openRoster();
+            });
+            actionsEl.appendChild(toggleBtn);
+          } else {
+            const leftBtn = document.createElement("button");
+            leftBtn.className = "roster-arrow-btn";
+            leftBtn.title = "Dock on Left";
+            leftBtn.textContent = "◀";
+            leftBtn.addEventListener("click", () => {
+              openDockedThrottle(loco, "left");
+              closeSwitchboard();
+            });
 
-          const rightBtn = document.createElement("button");
-          rightBtn.className = "roster-arrow-btn";
-          rightBtn.title = "Dock on Right";
-          rightBtn.textContent = "▶";
-          rightBtn.addEventListener("click", () => {
-            openDockedThrottle(loco, "right");
-            closeSwitchboard();
-          });
+            const rightBtn = document.createElement("button");
+            rightBtn.className = "roster-arrow-btn";
+            rightBtn.title = "Dock on Right";
+            rightBtn.textContent = "▶";
+            rightBtn.addEventListener("click", () => {
+              openDockedThrottle(loco, "right");
+              closeSwitchboard();
+            });
 
-          actionsEl.appendChild(leftBtn);
-          actionsEl.appendChild(rightBtn);
+            actionsEl.appendChild(leftBtn);
+            actionsEl.appendChild(rightBtn);
+          }
 
           row.appendChild(addrEl);
           row.appendChild(nameEl);
@@ -1453,22 +1744,6 @@
       }));
     });
 
-    function releaseAllWebThrottles() {
-      if (!ws || ws.readyState !== WebSocket.OPEN) return;
-      activeThrottles.forEach((card, key) => {
-        getConsistMembersForAddress(key).forEach(m => {
-          ws.send(JSON.stringify({
-            type: "throttle",
-            method: "post",
-            data: { throttle: `web-${m.address}`, release: null }
-          }));
-        });
-      });
-    }
-
-    window.addEventListener("beforeunload", releaseAllWebThrottles);
-    window.addEventListener("pagehide", releaseAllWebThrottles);
-
     function formatFastClock(isoStr, rate, state) {
       if (!isoStr) return "";
       // Extract HH:MM from ISO timestamp (e.g., "2026-12-29T18:49:00...") without timezone shift
@@ -1509,6 +1784,7 @@
         ws.send(JSON.stringify({ type: "time" }));
         ws.send(JSON.stringify({ type: "memory", data: { name: "IMCURRENTTIME" } }));
         ws.send(JSON.stringify({ type: "memory", data: { name: "IMPOWER" } }));
+        ws.send(JSON.stringify({ type: "memory", data: { name: "IMCONSISTS" } }));
         ws.send(JSON.stringify({ type: "power", data: {} }));
 ;
         turnoutRegistry.forEach((_, name) => {
@@ -1567,6 +1843,21 @@
               }
               if (name === "IMPOWER" && item.data.value !== null && item.data.value !== undefined) {
                 applyPowerState(parseInt(String(item.data.value), 10));
+              }
+              if (name === "IMCONSISTS" && item.data.value !== null && item.data.value !== undefined) {
+                try {
+                  const arr = JSON.parse(String(item.data.value));
+                  consistMap.clear();
+                  if (Array.isArray(arr)) {
+                    arr.forEach(c => {
+                      if (c && c.id && Array.isArray(c.members)) {
+                        consistMap.set(String(c.id), c);
+                      }
+                    });
+                  }
+                  rebuildConsistLookup();
+                  if (isRosterOpen) openRoster();
+                } catch (_) {}
               }
               if (name.startsWith("IMLOCO_") && item.data.value) {
                 const addr = name.slice(7);
@@ -1889,6 +2180,29 @@
         } catch (rErr) {
           console.warn("Could not load roster.xml:", rErr);
         }
+
+        loadSavedCustomConsists();
+        try {
+          const cRes = await fetch(CONSIST_URL);
+          if (cRes.ok) {
+            const cXml = new DOMParser().parseFromString(await cRes.text(), "application/xml");
+            cXml.querySelectorAll("consist").forEach(cEl => {
+              const cid = (cEl.getAttribute("id") || "").trim();
+              if (!cid) return;
+              const members = new Array();
+              cEl.querySelectorAll("loco").forEach(lEl => {
+                const addr = (lEl.getAttribute("dccLocoAddress") || "").trim();
+                const name = (lEl.getAttribute("locoName") || `#${addr}`).trim();
+                const rev = (lEl.getAttribute("locoDir") || "normal").toLowerCase() === "reverse";
+                if (addr) members.push({ address: addr, name, reverse: rev });
+              });
+              if (members.length >= 2) {
+                consistMap.set(cid, { id: cid, members });
+              }
+            });
+            rebuildConsistLookup();
+          }
+        } catch (_) {}
 
         connectWebSocket();
       } catch (err) {

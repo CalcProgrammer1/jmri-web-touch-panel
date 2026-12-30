@@ -2,6 +2,9 @@ import java.beans
 import jmri
 from jmri.jmrit.roster import Roster
 from javax.swing import Timer
+import json
+import os
+import xml.etree.ElementTree as ET
 
 class EStopTrigger(java.beans.PropertyChangeListener):
     def __init__(self, tc):
@@ -24,6 +27,99 @@ class PowerStateBridge(java.beans.PropertyChangeListener):
     def propertyChange(self, event):
         if str(event.getPropertyName()).lower() == "power":
             self.mem.setValue(str(self.pm.getPower()))
+
+class ConsistBridge(java.beans.PropertyChangeListener, jmri.ConsistListListener):
+    def __init__(self, memMgr):
+        self.memMgr = memMgr
+        self.cm = jmri.InstanceManager.getNullableDefault(jmri.ConsistManager)
+        self.stateMem = memMgr.provideMemory("IMCONSISTS")
+        self.cmdMem = memMgr.provideMemory("IMCONSIST_CMD")
+        self.cmdMem.setValue("")
+        self.cmdMem.addPropertyChangeListener(self)
+
+        if self.cm is not None:
+            try:
+                cf = jmri.jmrit.consisttool.ConsistFile()
+                path = cf.findFile()
+                if path:
+                    cf.readFile(path)
+            except Exception as e:
+                print("ConsistBridge readFile note:", e)
+            self.cm.addConsistListListener(self)
+
+        self.publishConsists()
+
+    def notifyConsistListChanged(self):
+        # Delay 250ms so all member locomotives finish being added by JMRI / WiThrottle RC+ before serializing
+        def delayedPublish(evt):
+            self.publishConsists()
+        tmr = Timer(250, delayedPublish)
+        tmr.setRepeats(False)
+        tmr.start()
+
+    def publishConsists(self):
+        if self.cm is None:
+            self.stateMem.setValue("[]")
+            return
+        out = []
+        for addr in self.cm.getConsistList():
+            consist = self.cm.getConsist(addr)
+            if consist is None:
+                continue
+            members = []
+            for locoAddr in consist.getConsistList():
+                isNormal = consist.getLocoDirection(locoAddr)
+                members.append({
+                    "address": str(locoAddr.getNumber()),
+                    "reverse": (not isNormal)
+                })
+            if len(members) >= 2:
+                out.append({
+                    "id": str(consist.getConsistID() or ("MU-" + str(addr.getNumber()))),
+                    "leadAddress": str(addr.getNumber()),
+                    "members": members
+                })
+        self.stateMem.setValue(json.dumps(out))
+
+    def propertyChange(self, event):
+        raw = str(event.getNewValue() or "").strip()
+        if not raw or self.cm is None:
+            return
+        try:
+            cmd = json.loads(raw)
+            action = cmd.get("action")
+            if action == "create":
+                members = cmd.get("members", [])
+                if len(members) >= 2:
+                    leadNum = int(members[0]["address"])
+                    leadAddr = jmri.DccLocoAddress(leadNum, leadNum >= 128)
+                    consist = self.cm.getConsist(leadAddr)
+                    consist.setConsistType(jmri.Consist.ADVANCED_CONSIST)
+                    cid = str(cmd.get("id") or ("MU-" + str(leadNum)))
+                    consist.setConsistID(cid)
+                    for m in members:
+                        mNum = int(m["address"])
+                        mAddr = jmri.DccLocoAddress(mNum, mNum >= 128)
+                        consist.add(mAddr, not bool(m.get("reverse", False)))
+                    jmri.jmrit.consisttool.ConsistFile().writeFile(self.cm.getConsistList())
+            elif action == "delete":
+                leadNum = int(cmd.get("leadAddress", 0))
+                targetId = str(cmd.get("id") or "")
+                targetAddr = None
+                if leadNum > 0:
+                    targetAddr = jmri.DccLocoAddress(leadNum, leadNum >= 128)
+                elif targetId:
+                    for addr in self.cm.getConsistList():
+                        c = self.cm.getConsist(addr)
+                        if c is not None and str(c.getConsistID()) == targetId:
+                            targetAddr = addr
+                            break
+                if targetAddr is not None:
+                    self.cm.delConsist(targetAddr)
+                    jmri.jmrit.consisttool.ConsistFile().writeFile(self.cm.getConsistList())
+            self.publishConsists()
+        except Exception as e:
+            print("ConsistBridge error:", e)
 
 class FastLocoNetBridge(jmri.jmrix.loconet.LocoNetListener, jmri.jmrix.loconet.SlotListener):
     def __init__(self):
@@ -48,6 +144,8 @@ class FastLocoNetBridge(jmri.jmrix.loconet.LocoNetListener, jmri.jmrix.loconet.S
         pm = jmri.InstanceManager.getNullableDefault(jmri.PowerManager)
         if pm is not None:
             PowerStateBridge(self.memMgr, pm)
+
+        self.consistBridge = ConsistBridge(self.memMgr)
 
         # 1. Pre-create IMLOCO_<addr> memories for every roster entry
         for entry in Roster.getDefault().getAllEntries():
