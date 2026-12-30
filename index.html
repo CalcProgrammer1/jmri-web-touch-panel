@@ -199,7 +199,10 @@
       text-overflow: ellipsis;
     }
     .roster-sub {
-      display: block;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      margin-top: 3px;
       font-size: 11px;
       font-weight: 400;
       color: #9aa5b1;
@@ -258,26 +261,50 @@
       justify-content: center;
     }
     .roster-arrow-btn:active { filter: brightness(1.2); }
+    .roster-break-btn {
+      background: rgba(153, 27, 27, 0.92);
+      color: #ffffff;
+      border: 1px solid #ef4444;
+      padding: 6px 12px;
+      border-radius: 7px;
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .roster-break-btn:active { filter: brightness(1.2); }
     .consist-badge {
-      display: inline-block;
-      margin-left: 6px;
-      padding: 2px 6px;
+      display: inline-flex;
+      align-items: center;
+      margin-left: 0;
+      padding: 1px 6px;
       border-radius: 5px;
       font-size: 10px;
       font-weight: 700;
       background: rgba(14, 116, 144, 0.35);
       border: 1px solid #38bec9;
       color: #67e8f9;
-      vertical-align: middle;
     }
-    .consist-bar {
-      padding: 10px 12px;
-      background: #21262e;
-      border-bottom: 1px solid #2c333d;
+    #sb-header-actions {
       display: flex;
-      flex-wrap: wrap;
-      gap: 8px;
       align-items: center;
+      gap: 8px;
+    }
+    .consist-badge.is-head {
+      background: rgba(14, 116, 144, 0.72);
+      border-color: #67e8f9;
+      color: #ffffff;
+    }
+    .consist-head-slot {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 10px;
+      margin-right: 4px;
+      font-weight: 800;
+      flex-shrink: 0;
+    }
+    .consist-head-slot.empty {
+      visibility: hidden;
     }
     .consist-input {
       background: #121417;
@@ -287,6 +314,15 @@
       border-radius: 7px;
       font-size: 13px;
       width: 155px;
+    }
+    .sb-header-input {
+      background: #121417;
+      border: 1px solid #38bec9;
+      color: #f8fafc;
+      padding: 5px 9px;
+      border-radius: 7px;
+      font-size: 13px;
+      width: 140px;
     }
     .consist-member-toggle {
       padding: 6px 10px;
@@ -555,7 +591,9 @@
     <div id="sb-panel">
       <div id="sb-header">
         <span id="sb-title">Switchboard</span>
-        <button class="ui-btn" id="sb-close-btn" style="padding:5px 10px; font-size:13px;">Close</button>
+        <div id="sb-header-actions">
+          <button class="ui-btn" id="sb-close-btn" style="padding:5px 10px; font-size:13px;">Close</button>
+        </div>
       </div>
       <div id="sb-grid"></div>
     </div>
@@ -601,9 +639,12 @@
     const consistMap = new Map();
     // Maps loco dccAddress (string) -> { consistId: string, reverse: boolean }
     const locoConsistLookup = new Map();
+    const sbHeaderActionsEl = document.getElementById("sb-header-actions");
     let isConsistBuilderOpen = false;
+    let isBreakConsistOpen = false;
     // Draft selections while creating a consist: Map<address, "normal" | "reverse">
     const draftConsistMembers = new Map();
+    let draftConsistName = "";
 
     const dockLeftEl = document.getElementById("throttle-dock-left");
     const dockRightEl = document.getElementById("throttle-dock-right");
@@ -712,10 +753,13 @@
     function rebuildConsistLookup() {
       locoConsistLookup.clear();
       consistMap.forEach(c => {
-        c.members.forEach(m => {
-          locoConsistLookup.set(String(m.address), {
+        const leadAddr = String(c.leadAddress || (c.members.at(0) ? c.members.at(0).address : ""));
+        c.members.forEach((m, idx) => {
+          const addrStr = String(m.address);
+          locoConsistLookup.set(addrStr, {
             consistId: c.id,
-            reverse: Boolean(m.reverse)
+            reverse: Boolean(m.reverse),
+            isLead: addrStr === leadAddr || (leadAddr === "" && idx === 0)
           });
         });
       });
@@ -1145,6 +1189,7 @@
         getConsistMembersForAddress(key).forEach(m => {
           ws.send(JSON.stringify({
             type: "throttle",
+            method: "post",
             data: {
               throttle: getThrottleIdForAddr(m.address),
               address: parseInt(m.address, 10)
@@ -1164,12 +1209,17 @@
       ws.send(JSON.stringify({ type: "turnout", method: "post", data: { name, state: nextState } }));
     }
 
+    function clearHeaderExtraButtons() {
+      Array.from(sbHeaderActionsEl.querySelectorAll(".sb-extra-btn")).forEach(el => el.remove());
+    }
+
     function closeSwitchboard() {
       activeBoardIndex = -1;
       isAllTurnoutsOpen = false;
       isLightsOpen = false;
       isRosterOpen = false;
       isConsistBuilderOpen = false;
+      isBreakConsistOpen = false;
       activeFnAddress = null;
       sbBackdropEl.classList.remove("open");
       allTurnoutsBtnEl.classList.remove("active");
@@ -1179,6 +1229,7 @@
       activeThrottles.forEach(card => {
         if (card.fnBtn) card.fnBtn.classList.remove("active");
       });
+      clearHeaderExtraButtons();
     }
 
     async function loadLocoFunctions(loco) {
@@ -1413,14 +1464,27 @@
 
     lightsBtnEl.addEventListener("click", openLights);
 
-    function openRoster() {
-      if (isRosterOpen && !isConsistBuilderOpen) { closeSwitchboard(); return; }
+    function openRoster(forceStayOpen = false) {
+      if (isRosterOpen && !isConsistBuilderOpen && !isBreakConsistOpen && !forceStayOpen) {
+        closeSwitchboard();
+        return;
+      }
       const keepBuilder = isConsistBuilderOpen;
+      const keepBreak = isBreakConsistOpen;
       closeSwitchboard();
       isConsistBuilderOpen = keepBuilder;
+      isBreakConsistOpen = keepBreak;
       isRosterOpen = true;
       rosterBtnEl.classList.add("active");
-      sbTitleEl.textContent = `Roster (${rosterList.length})`;
+
+      if (isConsistBuilderOpen) {
+        sbTitleEl.textContent = "New Consist";
+      } else if (isBreakConsistOpen) {
+        sbTitleEl.textContent = "Break Consist";
+      } else {
+        sbTitleEl.textContent = `Roster (${rosterList.length})`;
+      }
+
       sbGridEl.className = "all-to-list";
       sbGridEl.innerHTML = "";
       throttleRegistry.forEach(entry => {
@@ -1428,61 +1492,53 @@
         entry.dirEls.length = 0;
       });
 
-      const bar = document.createElement("div");
-      bar.className = "consist-bar";
+      if (!isConsistBuilderOpen && !isBreakConsistOpen) {
+        if (consistMap.size > 0) {
+          const breakModeBtn = document.createElement("button");
+          breakModeBtn.className = "ui-btn sb-extra-btn";
+          breakModeBtn.style.cssText = "padding:5px 10px; font-size:13px; border-color:#ef4444; color:#fca5a5;";
+          breakModeBtn.textContent = "Break Consist";
+          breakModeBtn.addEventListener("click", () => {
+            isBreakConsistOpen = true;
+            openRoster(true);
+          });
+          sbHeaderActionsEl.insertBefore(breakModeBtn, sbHeaderActionsEl.firstChild);
+        }
 
-      if (!isConsistBuilderOpen) {
         const newBtn = document.createElement("button");
-        newBtn.className = "ui-btn";
-        newBtn.style.cssText = "padding:6px 12px; font-size:12px;";
+        newBtn.className = "ui-btn sb-extra-btn";
+        newBtn.style.cssText = "padding:5px 10px; font-size:13px; border-color:#38bec9; color:#67e8f9;";
         newBtn.textContent = "+ New Consist";
         newBtn.addEventListener("click", () => {
           draftConsistMembers.clear();
+          draftConsistName = "";
           isConsistBuilderOpen = true;
-          openRoster();
+          openRoster(true);
         });
-        bar.appendChild(newBtn);
-
-        consistMap.forEach(c => {
-          const delBtn = document.createElement("button");
-          delBtn.className = "ui-btn";
-          delBtn.style.cssText = "padding:5px 10px; font-size:11px; border-color:#ef4444; color:#fca5a5;";
-          delBtn.textContent = `Break ${c.id} (${c.members.length})`;
-          delBtn.addEventListener("click", () => {
-            const leadAddr = c.leadAddress || (c.members.at(0) ? c.members.at(0).address : "0");
-
-            // Release any open web throttle cards for members of this consist so JMRI clears stale throttle handles
-            c.members.forEach(m => {
-              if (activeThrottles.has(String(m.address))) {
-                releaseThrottle(String(m.address));
-              }
-            });
-
-            consistMap.delete(c.id);
-            rebuildConsistLookup();
-            openRoster();
-
-            if (ws && ws.readyState === WebSocket.OPEN) {
-              ws.send(JSON.stringify({
-                type: "memory",
-                method: "post",
-                data: {
-                  name: "IMCONSIST_CMD",
-                  value: JSON.stringify({ action: "delete", id: c.id, leadAddress: leadAddr })
-                }
-              }));
-            }
-          });
-          bar.appendChild(delBtn);
+        sbHeaderActionsEl.insertBefore(newBtn, sbHeaderActionsEl.firstChild);
+      } else if (isBreakConsistOpen) {
+        const doneBtn = document.createElement("button");
+        doneBtn.className = "ui-btn sb-extra-btn active";
+        doneBtn.style.cssText = "padding:5px 10px; font-size:13px;";
+        doneBtn.textContent = "Done";
+        doneBtn.addEventListener("click", () => {
+          isBreakConsistOpen = false;
+          openRoster(true);
         });
+        sbHeaderActionsEl.insertBefore(doneBtn, sbHeaderActionsEl.firstChild);
       } else {
         const nameInput = document.createElement("input");
-        nameInput.className = "consist-input";
-        nameInput.placeholder = "Consist Name / ID";
+        nameInput.className = "sb-header-input sb-extra-btn";
+        nameInput.placeholder = "Consist Name";
+        nameInput.value = draftConsistName;
+        nameInput.addEventListener("input", () => {
+          draftConsistName = nameInput.value;
+        });
 
         const saveBtn = document.createElement("button");
-        saveBtn.className = "roster-throttle-btn";
-        saveBtn.textContent = "Save Consist";
+        saveBtn.className = "roster-throttle-btn sb-extra-btn";
+        saveBtn.style.cssText = "padding:5px 10px; font-size:13px;";
+        saveBtn.textContent = "Save";
         saveBtn.addEventListener("click", () => {
           if (draftConsistMembers.size < 2) {
             statusEl.textContent = "Select at least 2 locomotives for a consist";
@@ -1497,7 +1553,7 @@
               reverse: dir === "reverse"
             });
           });
-          const cid = nameInput.value.trim() || `MU-${members.at(0).address}`;
+          const cid = draftConsistName.trim() || `MU-${members.at(0).address}`;
           if (ws && ws.readyState === WebSocket.OPEN) {
             ws.send(JSON.stringify({
               type: "memory",
@@ -1511,35 +1567,41 @@
 
           isConsistBuilderOpen = false;
           draftConsistMembers.clear();
-          openRoster();
+          draftConsistName = "";
+          openRoster(true);
         });
 
         const cancelBtn = document.createElement("button");
-        cancelBtn.className = "ui-btn";
-        cancelBtn.style.cssText = "padding:6px 10px; font-size:12px;";
+        cancelBtn.className = "ui-btn sb-extra-btn";
+        cancelBtn.style.cssText = "padding:5px 10px; font-size:13px;";
         cancelBtn.textContent = "Cancel";
         cancelBtn.addEventListener("click", () => {
           isConsistBuilderOpen = false;
           draftConsistMembers.clear();
-          openRoster();
+          draftConsistName = "";
+          openRoster(true);
         });
 
-        bar.appendChild(nameInput);
-        bar.appendChild(saveBtn);
-        bar.appendChild(cancelBtn);
+        sbHeaderActionsEl.insertBefore(cancelBtn, sbHeaderActionsEl.firstChild);
+        sbHeaderActionsEl.insertBefore(saveBtn, sbHeaderActionsEl.firstChild);
+        sbHeaderActionsEl.insertBefore(nameInput, sbHeaderActionsEl.firstChild);
       }
-      sbGridEl.appendChild(bar);
-
       if (rosterList.length === 0) {
         const emptyMsg = document.createElement("div");
         emptyMsg.style.cssText = "padding: 16px; color: #9aa5b1; font-size: 13px;";
         emptyMsg.textContent = "No locomotives found in roster.xml.";
         sbGridEl.appendChild(emptyMsg);
       } else {
+        const draftHeadAddr = isConsistBuilderOpen && draftConsistMembers.size > 0
+          ? draftConsistMembers.keys().next().value
+          : null;
+
         rosterList.forEach(loco => {
-          const entry = getOrCreateThrottleEntry(loco.address);
+          const addrKey = String(loco.address);
+          const entry = getOrCreateThrottleEntry(addrKey);
           const ui = formatThrottleState(entry.speed, entry.forward);
-          const cInfo = locoConsistLookup.get(String(loco.address));
+          const cInfo = locoConsistLookup.get(addrKey);
+          const isDraftHead = isConsistBuilderOpen && draftHeadAddr === addrKey;
 
           const row = document.createElement("div");
           row.className = "roster-row";
@@ -1552,15 +1614,36 @@
           nameEl.className = "roster-name";
           nameEl.textContent = loco.name;
 
-          if (cInfo || loco.road) {
+          if (isDraftHead || cInfo || loco.road) {
             const subEl = document.createElement("span");
             subEl.className = "roster-sub";
-            if (cInfo) {
+
+            if (isDraftHead) {
+              const headBadge = document.createElement("span");
+              headBadge.className = "consist-badge is-head";
+              const hSlot = document.createElement("span");
+              hSlot.className = "consist-head-slot";
+              hSlot.textContent = "H";
+              headBadge.appendChild(hSlot);
+              headBadge.appendChild(document.createTextNode("HEAD"));
+              subEl.appendChild(headBadge);
+            } else if (cInfo) {
               const badge = document.createElement("span");
-              badge.className = "consist-badge";
-              badge.textContent = cInfo.reverse ? `MU: ${cInfo.consistId} (Rev)` : `MU: ${cInfo.consistId}`;
+              badge.className = cInfo.isLead ? "consist-badge is-head" : "consist-badge";
+
+              const hSlot = document.createElement("span");
+              hSlot.className = cInfo.isLead ? "consist-head-slot" : "consist-head-slot empty";
+              hSlot.textContent = "H";
+
+              const labelText = cInfo.reverse
+                ? `${cInfo.consistId} • Rev`
+                : `${cInfo.consistId}`;
+
+              badge.appendChild(hSlot);
+              badge.appendChild(document.createTextNode(labelText));
               subEl.appendChild(badge);
             }
+
             if (loco.road) {
               subEl.appendChild(document.createTextNode(loco.road));
             }
@@ -1583,26 +1666,70 @@
           actionsEl.className = "roster-dock-actions";
 
           if (isConsistBuilderOpen) {
-            const state = draftConsistMembers.get(String(loco.address)) || "off";
+            const state = draftConsistMembers.get(addrKey) || "off";
             const toggleBtn = document.createElement("button");
             toggleBtn.className = "consist-member-toggle";
             if (state === "normal") {
               toggleBtn.classList.add("dir-norm");
-              toggleBtn.textContent = "Fwd";
+              toggleBtn.textContent = isDraftHead ? "HEAD • Fwd" : "Fwd";
             } else if (state === "reverse") {
               toggleBtn.classList.add("dir-rev");
-              toggleBtn.textContent = "Rev";
+              toggleBtn.textContent = isDraftHead ? "HEAD • Rev" : "Rev";
             } else {
               toggleBtn.textContent = "+ Add";
             }
             toggleBtn.addEventListener("click", () => {
-              const cur = draftConsistMembers.get(String(loco.address)) || "off";
-              if (cur === "off") draftConsistMembers.set(String(loco.address), "normal");
-              else if (cur === "normal") draftConsistMembers.set(String(loco.address), "reverse");
-              else draftConsistMembers.delete(String(loco.address));
-              openRoster();
+              const cur = draftConsistMembers.get(addrKey) || "off";
+              if (cur === "off") draftConsistMembers.set(addrKey, "normal");
+              else if (cur === "normal") draftConsistMembers.set(addrKey, "reverse");
+              else draftConsistMembers.delete(addrKey);
+              openRoster(true);
             });
             actionsEl.appendChild(toggleBtn);
+          } else if (isBreakConsistOpen) {
+            if (cInfo) {
+              const breakBtn = document.createElement("button");
+              breakBtn.className = "roster-break-btn";
+              breakBtn.textContent = "Break";
+              breakBtn.addEventListener("click", () => {
+                const consistObj = consistMap.get(cInfo.consistId);
+                if (consistObj) {
+                  consistObj.members.forEach(m => {
+                    if (activeThrottles.has(String(m.address))) {
+                      releaseThrottle(String(m.address));
+                    }
+                  });
+                  consistObj.members = consistObj.members.filter(m => String(m.address) !== addrKey);
+                  if (consistObj.members.length < 2) {
+                    consistMap.delete(cInfo.consistId);
+                  } else {
+                    consistObj.leadAddress = String(consistObj.members.at(0).address);
+                  }
+                  rebuildConsistLookup();
+                }
+
+                if (consistMap.size === 0) {
+                  isBreakConsistOpen = false;
+                }
+                openRoster(true);
+
+                if (ws && ws.readyState === WebSocket.OPEN) {
+                  ws.send(JSON.stringify({
+                    type: "memory",
+                    method: "post",
+                    data: {
+                      name: "IMCONSIST_CMD",
+                      value: JSON.stringify({
+                        action: "remove_loco",
+                        id: cInfo.consistId,
+                        address: addrKey
+                      })
+                    }
+                  }));
+                }
+              });
+              actionsEl.appendChild(breakBtn);
+            }
           } else {
             const leftBtn = document.createElement("button");
             leftBtn.className = "roster-arrow-btn";
@@ -1638,7 +1765,7 @@
       sbBackdropEl.classList.add("open");
     }
 
-    rosterBtnEl.addEventListener("click", openRoster);
+    rosterBtnEl.addEventListener("click", () => openRoster(false));
 
     function openSwitchboard(idx) {
       if (activeBoardIndex === idx) { closeSwitchboard(); return; }
@@ -1770,7 +1897,6 @@
     function connectWebSocket() {
       const proto = location.protocol === "https:" ? "wss:" : "ws:";
       ws = new WebSocket(`${proto}//${location.host}/json/`);
-
       ws.addEventListener("open", () => {
         showConnectedBanner = true;
         statusEl.textContent = `Connected (${turnoutRegistry.size} turnouts)`;
@@ -1833,7 +1959,17 @@
               if (item.data.name) applyTurnoutState(item.data.name, item.data.state);
               if (item.data.userName) applyTurnoutState(item.data.userName, item.data.state);
             } else if (item.type === "throttle") {
-              const rawAddr = item.data.address || String(item.data.throttle || "").replace(/^loco-/, "");
+              if (item.data.steal === true || item.data.share === true) {
+                ws.send(JSON.stringify({
+                  type: "throttle",
+                  method: "post",
+                  data: {
+                    throttle: item.data.throttle,
+                    steal: true
+                  }
+                }));
+              }
+              const rawAddr = item.data.address || String(item.data.throttle || "").replace(/^web-[^-]+-/, "");
               if (rawAddr) applyThrottleState(rawAddr, item.data);
             } else if (item.type === "memory" && item.data.name) {
               const name = String(item.data.name);
@@ -1856,7 +1992,7 @@
                     });
                   }
                   rebuildConsistLookup();
-                  if (isRosterOpen) openRoster();
+                  if (isRosterOpen) openRoster(true);
                 } catch (_) {}
               }
               if (name.startsWith("IMLOCO_") && item.data.value) {
@@ -2180,29 +2316,6 @@
         } catch (rErr) {
           console.warn("Could not load roster.xml:", rErr);
         }
-
-        loadSavedCustomConsists();
-        try {
-          const cRes = await fetch(CONSIST_URL);
-          if (cRes.ok) {
-            const cXml = new DOMParser().parseFromString(await cRes.text(), "application/xml");
-            cXml.querySelectorAll("consist").forEach(cEl => {
-              const cid = (cEl.getAttribute("id") || "").trim();
-              if (!cid) return;
-              const members = new Array();
-              cEl.querySelectorAll("loco").forEach(lEl => {
-                const addr = (lEl.getAttribute("dccLocoAddress") || "").trim();
-                const name = (lEl.getAttribute("locoName") || `#${addr}`).trim();
-                const rev = (lEl.getAttribute("locoDir") || "normal").toLowerCase() === "reverse";
-                if (addr) members.push({ address: addr, name, reverse: rev });
-              });
-              if (members.length >= 2) {
-                consistMap.set(cid, { id: cid, members });
-              }
-            });
-            rebuildConsistLookup();
-          }
-        } catch (_) {}
 
         connectWebSocket();
       } catch (err) {

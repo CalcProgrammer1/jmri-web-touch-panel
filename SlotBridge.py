@@ -49,8 +49,22 @@ class ConsistBridge(java.beans.PropertyChangeListener, jmri.ConsistListListener)
 
         self.publishConsists()
 
+    def writeCleanConsistFile(self):
+        if self.cm is None:
+            return
+        try:
+            cf = jmri.jmrit.consisttool.ConsistFile()
+            cList = self.cm.getConsistList()
+            # JMRI's ConsistFile.writeFile() skips writing if cList is empty, so remove stale file first
+            xmlPath = cf.defaultConsistFilename()
+            if xmlPath and os.path.exists(xmlPath):
+                os.remove(xmlPath)
+            if cList is not None and cList.size() > 0:
+                cf.writeFile(cList)
+        except Exception as e:
+            print("ConsistBridge writeCleanConsistFile error:", e)
+
     def notifyConsistListChanged(self):
-        # Delay 250ms so all member locomotives finish being added by JMRI / WiThrottle RC+ before serializing
         def delayedPublish(evt):
             self.publishConsists()
         tmr = Timer(250, delayedPublish)
@@ -62,12 +76,12 @@ class ConsistBridge(java.beans.PropertyChangeListener, jmri.ConsistListListener)
             self.stateMem.setValue("[]")
             return
         out = []
-        for addr in self.cm.getConsistList():
+        for addr in list(self.cm.getConsistList()):
             consist = self.cm.getConsist(addr)
             if consist is None:
                 continue
             members = []
-            for locoAddr in consist.getConsistList():
+            for locoAddr in list(consist.getConsistList()):
                 isNormal = consist.getLocoDirection(locoAddr)
                 members.append({
                     "address": str(locoAddr.getNumber()),
@@ -101,22 +115,37 @@ class ConsistBridge(java.beans.PropertyChangeListener, jmri.ConsistListListener)
                         mNum = int(m["address"])
                         mAddr = jmri.DccLocoAddress(mNum, mNum >= 128)
                         consist.add(mAddr, not bool(m.get("reverse", False)))
-                    jmri.jmrit.consisttool.ConsistFile().writeFile(self.cm.getConsistList())
-            elif action == "delete":
-                leadNum = int(cmd.get("leadAddress", 0))
-                targetId = str(cmd.get("id") or "")
-                targetAddr = None
-                if leadNum > 0:
-                    targetAddr = jmri.DccLocoAddress(leadNum, leadNum >= 128)
-                elif targetId:
-                    for addr in self.cm.getConsistList():
+                    self.writeCleanConsistFile()
+            elif action == "remove_loco":
+                remAddrStr = str(cmd.get("address") or "").strip()
+                targetId = str(cmd.get("id") or "").strip()
+                if remAddrStr:
+                    remNum = int(remAddrStr)
+                    for addr in list(self.cm.getConsistList()):
                         c = self.cm.getConsist(addr)
-                        if c is not None and str(c.getConsistID()) == targetId:
-                            targetAddr = addr
+                        if c is None:
+                            continue
+                        cId = str(c.getConsistID() or ("MU-" + str(addr.getNumber())))
+                        if targetId and cId != targetId:
+                            continue
+                        memberAddrs = list(c.getConsistList())
+                        if any(a.getNumber() == remNum for a in memberAddrs):
+                            remaining = [
+                                (a, c.getLocoDirection(a))
+                                for a in memberAddrs
+                                if a.getNumber() != remNum
+                            ]
+                            # Use the exact Java DccLocoAddress key from getConsistList()
+                            self.cm.delConsist(addr)
+                            if len(remaining) >= 2:
+                                newLeadAddr = remaining[0][0]
+                                newConsist = self.cm.getConsist(newLeadAddr)
+                                newConsist.setConsistType(jmri.Consist.ADVANCED_CONSIST)
+                                newConsist.setConsistID(cId)
+                                for mAddrObj, isNorm in remaining:
+                                    newConsist.add(mAddrObj, isNorm)
+                            self.writeCleanConsistFile()
                             break
-                if targetAddr is not None:
-                    self.cm.delConsist(targetAddr)
-                    jmri.jmrit.consisttool.ConsistFile().writeFile(self.cm.getConsistList())
             self.publishConsists()
         except Exception as e:
             print("ConsistBridge error:", e)
