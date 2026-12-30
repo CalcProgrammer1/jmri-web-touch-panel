@@ -611,108 +611,402 @@
     </svg>
   </div>
   <script>
-    const PANEL_PARAM = new URLSearchParams(location.search).get("panel");
-    const statusEl = document.getElementById("status");
-    const svgEl = document.getElementById("layout-svg");
-    const panzoomLayer = document.getElementById("panzoom-layer");
-    const tracksLayer = document.getElementById("tracks-layer");
-    const turnoutTracksLayer = document.getElementById("turnout-tracks-layer");
-    const turnoutsLayer = document.getElementById("turnouts-layer");
-    const turnoutNamesLayer = document.getElementById("turnout-names-layer");
-    const sbButtonsEl = document.getElementById("switchboard-buttons");
-    const sbBackdropEl = document.getElementById("sb-backdrop");
-    const sbTitleEl = document.getElementById("sb-title");
-    const sbGridEl = document.getElementById("sb-grid");
-    const SVG_NS = svgEl.namespaceURI;
-
-    const turnoutRegistry = new Map();
-    const switchboards = new Array();
+    // DOM elements
     const allTurnoutsBtnEl = document.getElementById("all-turnouts-btn");
-    const allTurnoutRows = new Array();
-
-    const ROSTER_URL = "/prefs/roster.xml";
-    const rosterBtnEl = document.getElementById("roster-btn");
-    const rosterList = new Array();
-
-    const CONSIST_URL = "/prefs/roster/consist.xml";
-    // Maps consistId (string) -> { id: string, members: Array<{ address: string, name: string, reverse: boolean }> }
-    const consistMap = new Map();
-    // Maps loco dccAddress (string) -> { consistId: string, reverse: boolean }
-    const locoConsistLookup = new Map();
-    const sbHeaderActionsEl = document.getElementById("sb-header-actions");
-    let isConsistBuilderOpen = false;
-    let isBreakConsistOpen = false;
-    // Draft selections while creating a consist: Map<address, "normal" | "reverse">
-    const draftConsistMembers = new Map();
-    let draftConsistName = "";
-    let draftConsistNameManual = false;
-
     const dockLeftEl = document.getElementById("throttle-dock-left");
     const dockRightEl = document.getElementById("throttle-dock-right");
+    const estopBtnEl = document.getElementById("estop-btn");
+    const fullscreenBtnEl = document.getElementById("fullscreen-btn");
+    const lightsBtnEl = document.getElementById("lights-btn");
+    const panzoomLayer = document.getElementById("panzoom-layer");
+    const powerBtnEl = document.getElementById("power-btn");
+    const rosterBtnEl = document.getElementById("roster-btn");
+    const sbBackdropEl = document.getElementById("sb-backdrop");
+    const sbButtonsEl = document.getElementById("switchboard-buttons");
+    const sbGridEl = document.getElementById("sb-grid");
+    const sbHeaderActionsEl = document.getElementById("sb-header-actions");
+    const sbTitleEl = document.getElementById("sb-title");
+    const statusEl = document.getElementById("status");
+    const svgEl = document.getElementById("layout-svg");
+    const svgNs = svgEl.namespaceURI;
+    const toolbarCollapseBtnEl = document.getElementById("toolbar-collapse-btn");
+    const toolbarPillEl = document.getElementById("toolbar-pill");
+    const tracksLayer = document.getElementById("tracks-layer");
+    const turnoutNamesLayer = document.getElementById("turnout-names-layer");
+    const turnoutsLayer = document.getElementById("turnouts-layer");
+    const turnoutTracksLayer = document.getElementById("turnout-tracks-layer");
+
+    // Configuration
+    const CONSIST_URL = "/prefs/roster/consist.xml";
+    const PANEL_PARAM = new URLSearchParams(location.search).get("panel");
+    const ROSTER_URL = "/prefs/roster.xml";
+    // Unique session prefix so JMRI never reuses a stale cached JsonThrottle after release
+    const THROTTLE_SESSION = Date.now().toString(36);
+
+    // Shared data
     // Maps DCC address (string) -> { address, name, side, throttleId, cardEl, fillEl, thumbEl, readoutEl, revBtn, fwdBtn }
     const activeThrottles = new Map();
-        // Unique session prefix so JMRI never reuses a stale cached JsonThrottle after release
-    const THROTTLE_SESSION = Date.now().toString(36);
-    const estopBtnEl = document.getElementById("estop-btn");
-    const toolbarPillEl = document.getElementById("toolbar-pill");
-    const toolbarCollapseBtnEl = document.getElementById("toolbar-collapse-btn");
-
-    toolbarCollapseBtnEl.addEventListener("click", () => {
-      const isCollapsed = toolbarPillEl.classList.toggle("collapsed");
-      toolbarCollapseBtnEl.textContent = isCollapsed ? "▶" : "◀";
-      toolbarCollapseBtnEl.title = isCollapsed ? "Expand Toolbar" : "Collapse Toolbar";
-    });
-
-    const fullscreenBtnEl = document.getElementById("fullscreen-btn");
-
-    function updateFullscreenBtn() {
-      const isFs = Boolean(document.fullscreenElement || document.webkitFullscreenElement);
-      fullscreenBtnEl.classList.toggle("active", isFs);
-      fullscreenBtnEl.textContent = isFs ? "Exit Fullscreen" : "Fullscreen";
-    }
-
-    fullscreenBtnEl.addEventListener("click", async () => {
-      try {
-        const isFs = Boolean(document.fullscreenElement || document.webkitFullscreenElement);
-        if (!isFs) {
-          const root = document.documentElement;
-          if (root.requestFullscreen) await root.requestFullscreen();
-          else if (root.webkitRequestFullscreen) await root.webkitRequestFullscreen();
-        } else {
-          if (document.exitFullscreen) await document.exitFullscreen();
-          else if (document.webkitExitFullscreen) await document.webkitExitFullscreen();
-        }
-      } catch (err) {
-        statusEl.textContent = `Fullscreen unavailable: ${err.message}`;
-      }
-    });
-
-    document.addEventListener("fullscreenchange", updateFullscreenBtn);
-    document.addEventListener("webkitfullscreenchange", updateFullscreenBtn);
-
-    let isRosterOpen = false;
-    let isAllTurnoutsOpen = false;
-    let activeBoardIndex = -1;
-    let ws = null;
-    let pingTimer = null;
-    let fastClockText = "";
-    let showConnectedBanner = false;
-    let connectedBannerTimer = null;
-    let fastClockPaused = false;
-
-
-    const powerBtnEl = document.getElementById("power-btn");
-    let trackPowerState = 1;
-
-    // Maps DCC address (string, e.g. "4215") -> { speed: number (0..1), forward: boolean, speedEls: [], dirEls: [] }
-    const throttleRegistry = new Map();
-    let activeFnAddress = null;
-
-    const lightsBtnEl = document.getElementById("lights-btn");
+    const allTurnoutRows = new Array();
+    // Maps consistId (string) -> { id: string, members: Array<{ address: string, name: string, reverse: boolean }> }
+    const consistMap = new Map();
+    // Draft selections while creating a consist: Map<address, "normal" | "reverse">
+    const draftConsistMembers = new Map();
     // Maps light systemName/userName -> { state: number, pills: [] }
     const lightRegistry = new Map();
     const lightsList = new Array();
+    // Maps loco dccAddress (string) -> { consistId: string, reverse: boolean }
+    const locoConsistLookup = new Map();
+    const pointers = new Map();
+    const rosterList = new Array();
+    const switchboards = new Array();
+    // Maps DCC address (string, e.g. "4215") -> { speed: number (0..1), forward: boolean, speedEls: [], dirEls: [] }
+    const throttleRegistry = new Map();
+    const turnoutRegistry = new Map();
+
+    // View state
+    let activeBoardIndex = -1;
+    let activeFnAddress = null;
+    let connectedBannerTimer = null;
+    let draftConsistName = "";
+    let draftConsistNameManual = false;
+    let fastClockPaused = false;
+    let fastClockText = "";
+    let isAllTurnoutsOpen = false;
+    let isBreakConsistOpen = false;
+    let isConsistBuilderOpen = false;
     let isLightsOpen = false;
+    let isRosterOpen = false;
+    let pingTimer = null;
+    let prevDist = null;
+    let prevMid = null;
+    let scale = 1;
+    let panX = 0;
+    let panY = 0;
+    let showConnectedBanner = false;
+    let trackPowerState = 1;
+    let ws = null;
+
+    // Helpers
+    function applyLightState(name, state) {
+      const entry = lightRegistry.get(name);
+      if (!entry) return;
+      entry.state = state;
+      entry.pills.forEach(pill => {
+        pill.classList.remove("state-closed", "state-thrown");
+        if (state === 2) {
+          pill.classList.add("state-closed");
+          pill.textContent = "On";
+        } else if (state === 4) {
+          pill.classList.add("state-thrown");
+          pill.textContent = "Off";
+        } else {
+          pill.textContent = "Unknown";
+        }
+      });
+    }
+
+    function applyPowerState(state) {
+      trackPowerState = state;
+      powerBtnEl.classList.remove("power-on", "power-off");
+      if (state === 2) {
+        powerBtnEl.classList.add("power-on");
+        powerBtnEl.textContent = "Power: ON";
+      } else if (state === 8) {
+        powerBtnEl.classList.add("power-on");
+        powerBtnEl.textContent = "Power: ON (Idle)";
+      } else if (state === 4) {
+        powerBtnEl.classList.add("power-off");
+        powerBtnEl.textContent = "Power: OFF";
+      } else {
+        powerBtnEl.textContent = "Power: --";
+      }
+    }
+
+    function applyThrottleState(address, data) {
+      const entry = getOrCreateThrottleEntry(address);
+      if (typeof data.speed === "number") entry.speed = Math.max(0, Math.min(1, data.speed));
+      if (typeof data.forward === "boolean") entry.forward = data.forward;
+
+      for (let f = 0; f <= 28; f++) {
+        const fKey = `F${f}`;
+        if (typeof data[fKey] === "boolean") {
+          entry.functions[fKey] = data[fKey];
+          const btnEl = entry.fnButtons.get(fKey);
+          if (btnEl) btnEl.classList.toggle("fn-on", data[fKey]);
+        }
+      }
+
+      const ui = formatThrottleState(entry.speed, entry.forward);
+      entry.speedEls.forEach(el => { el.textContent = ui.speedText; });
+      entry.dirEls.forEach(el => {
+        el.textContent = ui.dirText;
+        el.classList.remove("dir-fwd", "dir-rev");
+        if (ui.dirClass) el.classList.add(ui.dirClass);
+      });
+
+      const card = activeThrottles.get(String(address));
+      if (card) {
+        const pct = Math.round(entry.speed * 100);
+        card.fillEl.style.height = `${pct}%`;
+        card.thumbEl.style.bottom = `${pct}%`;
+        card.readoutEl.textContent = `${pct}%`;
+        card.fwdBtn.classList.toggle("active-fwd", entry.forward);
+        card.revBtn.classList.toggle("active-rev", !entry.forward);
+      }
+    }
+
+    function applyTurnoutState(name, state) {
+      const entry = turnoutRegistry.get(name);
+      if (!entry) return;
+      entry.state = state;
+      const svgClass = state === 2 ? "state-closed" : (state === 4 ? "state-thrown" : null);
+
+      entry.svgGroups.forEach(g => {
+        g.classList.remove("state-closed", "state-thrown");
+        if (svgClass) g.classList.add(svgClass);
+      });
+      entry.svgLegs.forEach(l => {
+        l.classList.remove("state-closed", "state-thrown");
+        if (svgClass) l.classList.add(svgClass);
+      });
+      entry.domButtons.forEach(item => {
+        item.btn.classList.remove("state-closed", "state-thrown");
+        const btnClass = getBoardButtonClass(state, item.board);
+        if (btnClass) item.btn.classList.add(btnClass);
+      });
+      entry.statePills.forEach(pill => {
+        pill.classList.remove("state-closed", "state-thrown");
+        if (state === 2) {
+          pill.classList.add("state-closed");
+          pill.textContent = "Closed";
+        } else if (state === 4) {
+          pill.classList.add("state-thrown");
+          pill.textContent = "Thrown";
+        } else {
+          pill.textContent = "Unknown";
+        }
+      });
+    }
+
+    function clearHeaderExtraButtons() {
+      Array.from(sbHeaderActionsEl.querySelectorAll(".sb-extra-btn")).forEach(el => el.remove());
+    }
+
+    const clearPointer = (e) => {
+      pointers.delete(e.pointerId);
+      if (pointers.size < 2) { prevDist = null; prevMid = null; }
+    };
+
+    function closeSwitchboard() {
+      activeBoardIndex = -1;
+      isAllTurnoutsOpen = false;
+      isLightsOpen = false;
+      isRosterOpen = false;
+      isConsistBuilderOpen = false;
+      isBreakConsistOpen = false;
+      activeFnAddress = null;
+      sbBackdropEl.classList.remove("open");
+      allTurnoutsBtnEl.classList.remove("active");
+      lightsBtnEl.classList.remove("active");
+      rosterBtnEl.classList.remove("active");
+      Array.from(sbButtonsEl.children).forEach(btn => btn.classList.remove("active"));
+      activeThrottles.forEach(card => {
+        if (card.fnBtn) card.fnBtn.classList.remove("active");
+      });
+      clearHeaderExtraButtons();
+    }
+
+    function connectWebSocket() {
+      const proto = location.protocol === "https:" ? "wss:" : "ws:";
+      ws = new WebSocket(`${proto}//${location.host}/json/`);
+      ws.addEventListener("open", () => {
+        showConnectedBanner = true;
+        statusEl.textContent = `Connected (${turnoutRegistry.size} turnouts)`;
+        clearTimeout(connectedBannerTimer);
+        connectedBannerTimer = setTimeout(() => {
+          showConnectedBanner = false;
+          updateStatusDisplay();
+        }, 2500);
+
+        ws.send(JSON.stringify({ type: "railroad" }));
+        ws.send(JSON.stringify({ type: "time" }));
+        ws.send(JSON.stringify({ type: "memory", data: { name: "IMCURRENTTIME" } }));
+        ws.send(JSON.stringify({ type: "memory", data: { name: "IMPOWER" } }));
+        ws.send(JSON.stringify({ type: "memory", data: { name: "IMCONSISTS" } }));
+        ws.send(JSON.stringify({ type: "power", data: {} }));
+;
+        turnoutRegistry.forEach((_, name) => {
+          ws.send(JSON.stringify({ type: "turnout", data: { name } }));
+        });
+
+        // Subscribe to JMRI's global list of active throttles (covers JMRI, WiThrottle, & LocoNet)
+        ws.send(JSON.stringify({ type: "list", list: "throttles" }));
+
+        // Subscribe to LocoNet slot bridge memories for every roster locomotive
+        rosterList.forEach(loco => {
+          ws.send(JSON.stringify({ type: "memory", data: { name: `IMLOCO_${loco.address}` } }));
+        });
+
+        lightRegistry.forEach((_, name) => {
+          ws.send(JSON.stringify({ type: "light", data: { name } }));
+        });
+
+        clearInterval(pingTimer);
+        pingTimer = setInterval(() => {
+          if (ws && ws.readyState === WebSocket.OPEN) {
+            ws.send(JSON.stringify({ type: "ping" }));
+          }
+        }, 15000);
+      });
+
+      ws.addEventListener("message", (event) => {
+        try {
+          const msg = JSON.parse(event.data);
+          const items = Array.isArray(msg) ? msg : new Array(msg);
+          items.forEach(item => {
+            if (!item || !item.data) return;
+
+            if (item.type === "hello" && item.data && item.data.railroad) {
+              document.title = `${item.data.railroad} — JMRI Web Touch Panel`;
+            } else if (item.type === "railroad" && item.data && item.data.name) {
+              document.title = `${item.data.name} — JMRI Web Touch Panel`;
+            } else if (item.type === "time" && item.data) {
+              fastClockPaused = (item.data.state === 4);
+              updateStatusDisplay();
+            } else if (item.type === "power" && item.data && typeof item.data.state === "number") {
+              if (item.data.state !== 0 || trackPowerState !== 8) {
+                applyPowerState(item.data.state);
+              }
+            } else if (item.type === "turnout") {
+              if (item.data.name) applyTurnoutState(item.data.name, item.data.state);
+              if (item.data.userName) applyTurnoutState(item.data.userName, item.data.state);
+            } else if (item.type === "throttle") {
+              if (item.data.steal === true || item.data.share === true) {
+                ws.send(JSON.stringify({
+                  type: "throttle",
+                  method: "post",
+                  data: {
+                    throttle: item.data.throttle,
+                    steal: true
+                  }
+                }));
+              }
+              const rawAddr = item.data.address || String(item.data.throttle || "").replace(/^web-[^-]+-/, "");
+              if (rawAddr) applyThrottleState(rawAddr, item.data);
+            } else if (item.type === "memory" && item.data.name) {
+              const name = String(item.data.name);
+              if (name === "IMCURRENTTIME" && item.data.value) {
+                fastClockText = String(item.data.value).trim();
+                updateStatusDisplay();
+              }
+              if (name === "IMPOWER" && item.data.value !== null && item.data.value !== undefined) {
+                applyPowerState(parseInt(String(item.data.value), 10));
+              }
+              if (name === "IMCONSISTS" && item.data.value !== null && item.data.value !== undefined) {
+                try {
+                  const arr = JSON.parse(String(item.data.value));
+                  consistMap.clear();
+                  if (Array.isArray(arr)) {
+                    arr.forEach(c => {
+                      if (c && c.id && Array.isArray(c.members)) {
+                        consistMap.set(String(c.id), c);
+                      }
+                    });
+                  }
+                  rebuildConsistLookup();
+                  if (isRosterOpen) openRoster(true);
+                } catch (_) {}
+              }
+              if (name.startsWith("IMLOCO_") && item.data.value) {
+                const addr = name.slice(7);
+                const parts = String(item.data.value).split(":");
+                if (parts.length === 2) {
+                  applyThrottleState(addr, {
+                    speed: parseFloat(parts.at(0)),
+                    forward: parts.at(1) === "1"
+                  });
+                }
+              }
+            } else if (item.type === "light") {
+              if (item.data.name) applyLightState(item.data.name, item.data.state);
+              if (item.data.userName) applyLightState(item.data.userName, item.data.state);
+            }
+          });
+        } catch (err) {
+          console.error("WS parse error:", err);
+        }
+      });
+
+      ws.addEventListener("close", () => {
+        clearInterval(pingTimer);
+        clearTimeout(connectedBannerTimer);
+        showConnectedBanner = false;
+        statusEl.textContent = "Disconnected — reconnecting...";
+        setTimeout(connectWebSocket, 2000);
+      });
+    }
+
+    function createSvgEl(tag, attrs = {}) {
+      const el = document.createElementNS(svgNs, tag);
+      for (const entry of Object.entries(attrs)) {
+        el.setAttribute(entry.at(0), entry.at(1));
+      }
+      return el;
+    }
+
+    function formatFastClock(isoStr, rate, state) {
+      if (!isoStr) return "";
+      // Extract HH:MM from ISO timestamp (e.g., "2026-12-29T18:49:00...") without timezone shift
+      const timeMatch = String(isoStr).match(/T(\d{2}):(\d{2})/);
+      let formatted = isoStr;
+      if (timeMatch) {
+        let hours = parseInt(timeMatch.at(1), 10);
+        const mins = timeMatch.at(2);
+        const ampm = hours >= 12 ? "PM" : "AM";
+        hours = hours % 12 || 12;
+        formatted = `${hours}:${mins} ${ampm}`;
+      }
+      const pausedTag = state === 4 ? " [Paused]" : "";
+      return `🕒 ${formatted}${pausedTag}`;
+    }
+
+    function formatThrottleState(speed, forward) {
+      const pct = Math.round((speed || 0) * 100);
+      const speedText = `${pct}%`;
+      if (pct === 0) {
+        return { speedText: "0%", dirText: "Stop", dirClass: null };
+      }
+      return forward
+        ? { speedText, dirText: "Fwd", dirClass: "dir-fwd" }
+        : { speedText, dirText: "Rev", dirClass: "dir-rev" };
+    }
+
+    function getBoardButtonClass(state, board) {
+      const colorName = state === 2 ? board.activeColor : (state === 4 ? board.inactiveColor : "");
+      if (colorName === "green") return "state-closed";
+      if (colorName === "red") return "state-thrown";
+      return null;
+    }
+
+    function getConsistMembersForAddress(address) {
+      const key = String(address);
+      const info = locoConsistLookup.get(key);
+      if (!info) return new Array({ address: key, reverse: false });
+      const consist = consistMap.get(info.consistId);
+      if (!consist || consist.members.length === 0) {
+        return new Array({ address: key, reverse: false });
+      }
+      const leadReversed = info.reverse;
+      return consist.members.map(m => ({
+        address: String(m.address),
+        reverse: Boolean(m.reverse) !== leadReversed
+      }));
+    }
+
+    function getEndpoint(endpoints, name, type) {
+      if (type && endpoints.has(`${name}:${type}`)) return endpoints.get(`${name}:${type}`);
+      return endpoints.get(name);
+    }
 
     function getOrCreateLightEntry(name) {
       if (!lightRegistry.has(name)) {
@@ -751,25 +1045,340 @@
       return turnoutRegistry.get(name);
     }
 
-    function rebuildConsistLookup() {
-      locoConsistLookup.clear();
-      consistMap.forEach(c => {
-        const leadAddr = String(c.leadAddress || (c.members.at(0) ? c.members.at(0).address : ""));
-        c.members.forEach((m, idx) => {
-          const addrStr = String(m.address);
-          locoConsistLookup.set(addrStr, {
-            consistId: c.id,
-            reverse: Boolean(m.reverse),
-            isLead: addrStr === leadAddr || (leadAddr === "" && idx === 0)
-          });
-        });
-      });
+    function getThrottleIdForAddr(addr) {
+      return `web-${THROTTLE_SESSION}-${addr}`;
     }
 
-    function saveCustomConsists() {
+    async function loadLayout() {
       try {
-        localStorage.setItem("jmri_web_consists", JSON.stringify(Array.from(consistMap.values())));
-      } catch (_) {}
+        // Fetch active JMRI railroad/profile name for the browser tab title
+        try {
+          const rrRes = await fetch("/json/railroad");
+          if (rrRes.ok) {
+            const rrData = await rrRes.json();
+            const rrName = (rrData && rrData.data && rrData.data.name) ? rrData.data.name.trim() : "";
+            if (rrName) {
+              document.title = `${rrName} — JMRI Web Touch Panel`;
+            }
+          }
+        } catch (_) {}
+
+        let xml = null;
+        let loadedFileName = PANEL_PARAM || "";
+
+        if (loadedFileName) {
+          const res = await fetch(`/prefs/${encodeURIComponent(loadedFileName)}`);
+          if (!res.ok) throw new Error(`HTTP ${res.status} fetching ${loadedFileName}`);
+          xml = new DOMParser().parseFromString(await res.text(), "application/xml");
+        } else {
+          // Scan /prefs/ directory listing for the first XML file containing a <LayoutEditor>
+          const dirRes = await fetch("/prefs/");
+          if (!dirRes.ok) throw new Error(`HTTP ${dirRes.status} listing /prefs/`);
+          const dirHtml = await dirRes.text();
+          const dirDoc = new DOMParser().parseFromString(dirHtml, "text/html");
+          const candidates = Array.from(dirDoc.querySelectorAll("a"))
+            .map(a => decodeURIComponent(a.getAttribute("href") || "").split("/").pop())
+            .filter(name => name.toLowerCase().endsWith(".xml") && name.toLowerCase() !== "roster.xml");
+
+          for (const fileName of candidates) {
+            try {
+              const res = await fetch(`/prefs/${encodeURIComponent(fileName)}`);
+              if (!res.ok) continue;
+              const parsed = new DOMParser().parseFromString(await res.text(), "application/xml");
+              if (parsed.querySelector("LayoutEditor")) {
+                xml = parsed;
+                loadedFileName = fileName;
+                break;
+              }
+            } catch (_) {}
+          }
+          if (!xml) throw new Error("No Layout Editor XML file found in /prefs/.");
+        }
+
+        const turnoutUserNames = new Map();
+        const turnoutSystemNames = new Map();
+        xml.querySelectorAll("turnouts > turnout").forEach(t => {
+          const sysEl = t.querySelector("systemName");
+          const sys = (sysEl ? sysEl.textContent : (t.getAttribute("systemName") || "")).trim();
+          const usrEl = t.querySelector("userName");
+          const usr = usrEl ? usrEl.textContent.trim() : "";
+          if (sys) {
+            turnoutUserNames.set(sys, usr);
+            if (usr) turnoutSystemNames.set(usr, sys);
+          }
+        });
+
+        // Build complete sequential turnout list (1 .. max defined address)
+        let prefix = "LT";
+        let maxTurnoutNum = 0;
+        turnoutUserNames.forEach((_, sys) => {
+          const m = sys.match(/^([A-Z]+)(\d+)$/);
+          if (m) {
+            prefix = m.at(1);
+            const num = parseInt(m.at(2), 10);
+            if (num > maxTurnoutNum) maxTurnoutNum = num;
+          }
+        });
+        for (let n = 1; n <= maxTurnoutNum; n++) {
+          const sysName = `${prefix}${n}`;
+          const defined = turnoutUserNames.has(sysName);
+          const userName = turnoutUserNames.get(sysName) || "";
+          allTurnoutRows.push({ systemName: sysName, userName, defined });
+          if (defined) {
+            getOrCreateTurnoutEntry(sysName);
+            if (userName) getOrCreateTurnoutEntry(userName);
+          }
+        }
+
+        // Parse defined JMRI lights (e.g., LL80..LL95)
+        lightsList.length = 0;
+        xml.querySelectorAll("lights > light").forEach(lt => {
+          const sysEl = lt.querySelector("systemName");
+          const sysName = (sysEl ? sysEl.textContent : (lt.getAttribute("systemName") || "")).trim();
+          const usrEl = lt.querySelector("userName");
+          const userName = usrEl ? usrEl.textContent.trim() : "";
+          if (sysName) {
+            lightsList.push({ systemName: sysName, userName });
+            getOrCreateLightEntry(sysName);
+            if (userName) getOrCreateLightEntry(userName);
+          }
+        });
+        if (lightsList.length > 0) {
+          lightsBtnEl.style.display = "";
+        }
+
+        xml.querySelectorAll("switchboardeditor").forEach((sbEl, idx) => {
+          const boardName = sbEl.getAttribute("name") || `Switchboard ${idx + 1}`;
+          const hideUnconnected = sbEl.getAttribute("hideunconnected") === "yes";
+          const prefix = sbEl.getAttribute("connection") || "I";
+          const bType = sbEl.getAttribute("type") || "T";
+          const minAddr = parseInt(sbEl.getAttribute("rangemin") || "1", 10);
+          const maxAddr = parseInt(sbEl.getAttribute("rangemax") || "0", 10);
+          const activeColor = (sbEl.getAttribute("activecolor") || "green").toLowerCase();
+          const inactiveColor = (sbEl.getAttribute("inactivecolor") || "red").toLowerCase();
+
+          const switches = new Array();
+          for (let addr = minAddr; addr <= maxAddr; addr++) {
+            const sysName = `${prefix}${bType}${addr}`;
+            const usrName = turnoutUserNames.get(sysName) || "";
+            if (hideUnconnected && !turnoutUserNames.has(sysName)) continue;
+            switches.push({ systemName: sysName, userName: usrName });
+            getOrCreateTurnoutEntry(sysName);
+            if (usrName) getOrCreateTurnoutEntry(usrName);
+          }
+
+          const boardIdx = switchboards.length;
+          switchboards.push({ name: boardName, switches, activeColor, inactiveColor });
+          const topBtn = document.createElement("button");
+          topBtn.className = "ui-btn";
+          topBtn.textContent = boardName;
+          topBtn.addEventListener("click", () => openSwitchboard(boardIdx));
+          sbButtonsEl.appendChild(topBtn);
+        });
+
+        const editors = Array.from(xml.querySelectorAll("LayoutEditor"));
+        const editor = editors.find(ed => ed.querySelector("tracksegment")) || editors.at(0);
+        if (!editor) throw new Error(`No <LayoutEditor> found in ${loadedFileName}.`);
+        const endpoints = new Map();
+        let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+        const updateBounds = (x, y) => {
+          if (isNaN(x) || isNaN(y)) return;
+          if (x < minX) minX = x; if (y < minY) minY = y;
+          if (x > maxX) maxX = x; if (y > maxY) maxY = y;
+        };
+
+        editor.querySelectorAll("positionablepoint").forEach(pt => {
+          const id = pt.getAttribute("ident");
+          const x = parseFloat(pt.getAttribute("x")), y = parseFloat(pt.getAttribute("y"));
+          endpoints.set(id, { x, y }); updateBounds(x, y);
+        });
+
+        const turnouts = new Array();
+        editor.querySelectorAll("layoutturnout").forEach(to => {
+          const ident = to.getAttribute("ident");
+          const xcen = parseFloat(to.getAttribute("xcen")), ycen = parseFloat(to.getAttribute("ycen"));
+          const turnoutName = to.getAttribute("turnoutname") || ident;
+          const xa = parseFloat(to.getAttribute("xa")), ya = parseFloat(to.getAttribute("ya"));
+          const xb = parseFloat(to.getAttribute("xb")), yb = parseFloat(to.getAttribute("yb"));
+          const xc = parseFloat(to.getAttribute("xc")), yc = parseFloat(to.getAttribute("yc"));
+          const xd = parseFloat(to.getAttribute("xd")), yd = parseFloat(to.getAttribute("yd"));
+
+          endpoints.set(ident, { x: xcen, y: ycen });
+          if (!isNaN(xa)) { endpoints.set(`${ident}:2`, { x: xa, y: ya }); endpoints.set(`${ident}:TURNOUT_A`, { x: xa, y: ya }); }
+          if (!isNaN(xb)) { endpoints.set(`${ident}:3`, { x: xb, y: yb }); endpoints.set(`${ident}:TURNOUT_B`, { x: xb, y: yb }); }
+          if (!isNaN(xc)) { endpoints.set(`${ident}:4`, { x: xc, y: yc }); endpoints.set(`${ident}:TURNOUT_C`, { x: xc, y: yc }); }
+          if (!isNaN(xd)) { endpoints.set(`${ident}:5`, { x: xd, y: yd }); endpoints.set(`${ident}:TURNOUT_D`, { x: xd, y: yd }); }
+          updateBounds(xcen, ycen);
+
+          const legEls = new Array();
+          new Array({ x: xa, y: ya }, { x: xb, y: yb }, { x: xc, y: yc }, { x: xd, y: yd }).forEach(leg => {
+            if (!isNaN(leg.x) && !isNaN(leg.y)) {
+              const legLine = createSvgEl("line", { x1: xcen, y1: ycen, x2: leg.x, y2: leg.y, class: "turnout-leg" });
+              turnoutTracksLayer.appendChild(legLine);
+              legEls.push(legLine);
+            }
+          });
+          turnouts.push({ ident, turnoutName, x: xcen, y: ycen, legs: legEls });
+        });
+
+        editor.querySelectorAll("layoutturntable").forEach(tt => {
+          const id = tt.getAttribute("ident");
+          const xcen = parseFloat(tt.getAttribute("xcen")), ycen = parseFloat(tt.getAttribute("ycen"));
+          const radius = parseFloat(tt.getAttribute("radius") || "25");
+          endpoints.set(id, { x: xcen, y: ycen }); updateBounds(xcen, ycen);
+          tracksLayer.appendChild(createSvgEl("circle", { cx: xcen, cy: ycen, r: radius, class: "track-line" }));
+          tt.querySelectorAll("raytrack").forEach(ray => {
+            const idx = ray.getAttribute("index");
+            const rad = (parseFloat(ray.getAttribute("angle") || "0") * Math.PI) / 180;
+            const rx = xcen + radius * Math.sin(rad), ry = ycen - radius * Math.cos(rad);
+            if (idx !== null) {
+              endpoints.set(`${id}:${50 + parseInt(idx, 10)}`, { x: rx, y: ry });
+              endpoints.set(`${id}:TURNTABLE_RAY_${idx}`, { x: rx, y: ry });
+            }
+          });
+        });
+
+        editor.querySelectorAll("tracksegment").forEach(seg => {
+          if (seg.getAttribute("hidden") === "yes") return;
+          const p1 = getEndpoint(endpoints, seg.getAttribute("connect1name"), seg.getAttribute("type1"));
+          const p2 = getEndpoint(endpoints, seg.getAttribute("connect2name"), seg.getAttribute("type2"));
+          if (!p1 || !p2) return;
+
+          const isMainline = seg.getAttribute("mainline") === "yes";
+          const isDashed = seg.getAttribute("dashed") === "yes";
+          const isArc = seg.getAttribute("arc") === "yes";
+          const isBezier = seg.getAttribute("bezier") === "yes";
+          let d = `M ${p1.x} ${p1.y} L ${p2.x} ${p2.y}`;
+
+          if (isBezier) {
+            const cps = Array.from(seg.querySelectorAll("controlpoint"))
+              .sort((a, b) => parseInt(a.getAttribute("index"), 10) - parseInt(b.getAttribute("index"), 10))
+              .map(cp => ({ x: parseFloat(cp.getAttribute("x")), y: parseFloat(cp.getAttribute("y")) }));
+            if (cps.length === 1) d = `M ${p1.x} ${p1.y} Q ${cps.at(0).x} ${cps.at(0).y}, ${p2.x} ${p2.y}`;
+            else if (cps.length >= 2) d = `M ${p1.x} ${p1.y} C ${cps.at(0).x} ${cps.at(0).y}, ${cps.at(1).x} ${cps.at(1).y}, ${p2.x} ${p2.y}`;
+          } else if (isArc) {
+            const angleDeg = parseFloat(seg.getAttribute("angle") || "90");
+            const flip = seg.getAttribute("flip") === "yes";
+            const chord = Math.hypot(p2.x - p1.x, p2.y - p1.y);
+            if (chord > 0 && angleDeg > 0 && angleDeg < 360) {
+              const radius = chord / (2 * Math.sin((angleDeg * Math.PI) / 360));
+              const largeArc = angleDeg > 180 ? 1 : 0;
+              const sweep = flip ? 0 : 1;
+              d = `M ${p1.x} ${p1.y} A ${radius} ${radius} 0 ${largeArc} ${sweep} ${p2.x} ${p2.y}`;
+            }
+          }
+
+          const classes = new Array("track-line");
+          if (isMainline) classes.push("track-mainline");
+          if (isDashed) classes.push("track-dashed");
+          tracksLayer.appendChild(createSvgEl("path", { d, class: classes.join(" ") }));
+        });
+
+        turnouts.forEach(to => {
+          const group = createSvgEl("g", { class: "turnout-group", transform: `translate(${to.x}, ${to.y})` });
+          const rect = createSvgEl("rect", { x: -22, y: -11, width: 44, height: 22, rx: 11, class: "turnout-btn-bg" });
+
+          const mappedSys = turnoutSystemNames.get(to.turnoutName);
+          const sysName = mappedSys || (turnoutUserNames.has(to.turnoutName) ? to.turnoutName : "");
+          const userName = mappedSys ? to.turnoutName : (turnoutUserNames.get(to.turnoutName) || "");
+
+          // Show the short system address (e.g., "LT1") inside the button pill
+          const addrText = createSvgEl("text", { class: "turnout-label" });
+          addrText.textContent = sysName || to.turnoutName;
+
+          group.appendChild(rect);
+          group.appendChild(addrText);
+
+          // Show the descriptive user name on a lower layer so pills always render on top
+          if (userName && userName !== addrText.textContent) {
+            const nameText = createSvgEl("text", {
+              x: to.x,
+              y: to.y - 16,
+              class: "turnout-user-label"
+            });
+            nameText.textContent = userName;
+            turnoutNamesLayer.appendChild(nameText);
+          }
+
+          const entry = getOrCreateTurnoutEntry(to.turnoutName);
+          entry.svgGroups.push(group); entry.svgLegs.push(...to.legs);
+          if (mappedSys) {
+            const sysEntry = getOrCreateTurnoutEntry(mappedSys);
+            sysEntry.svgGroups.push(group); sysEntry.svgLegs.push(...to.legs);
+          }
+
+          let downPos = null;
+          group.addEventListener("pointerdown", (e) => { downPos = { x: e.clientX, y: e.clientY }; });
+          group.addEventListener("pointerup", (e) => {
+            if (!downPos) return;
+            if (Math.hypot(e.clientX - downPos.x, e.clientY - downPos.y) < 10) toggleTurnout(to.turnoutName);
+            downPos = null;
+          });
+          turnoutsLayer.appendChild(group);
+        });
+
+        if (isFinite(minX)) {
+          const pad = 60;
+          svgEl.setAttribute("viewBox", `${minX - pad} ${minY - pad} ${(maxX - minX) + pad * 2} ${(maxY - minY) + pad * 2}`);
+        }
+
+        // Load JMRI Roster entries from /prefs/roster.xml
+        try {
+          const rRes = await fetch(ROSTER_URL);
+          if (rRes.ok) {
+            const rXml = new DOMParser().parseFromString(await rRes.text(), "application/xml");
+            rXml.querySelectorAll("roster > locomotive").forEach(loco => {
+              const name = (loco.getAttribute("id") || "Unknown Loco").trim();
+              const address = (loco.getAttribute("dccAddress") || "0").trim();
+              const roadName = (loco.getAttribute("roadName") || "").trim();
+              const roadNumber = (loco.getAttribute("roadNumber") || "").trim();
+              const road = new Array(roadName, roadNumber).filter(Boolean).join(" #");
+              const fileName = (loco.getAttribute("fileName") || "").trim();
+              rosterList.push({ name, address, road, fileName });
+            });
+            rosterList.sort((a, b) => parseInt(a.address, 10) - parseInt(b.address, 10));
+          }
+        } catch (rErr) {
+          console.warn("Could not load roster.xml:", rErr);
+        }
+
+        connectWebSocket();
+      } catch (err) {
+        console.error(err);
+        statusEl.textContent = `Error: ${err.message}`;
+      }
+    }
+
+    async function loadLocoFunctions(loco) {
+      if (loco.fnDefs) return loco.fnDefs;
+      const defs = new Array();
+      if (loco.fileName) {
+        try {
+          const res = await fetch(`/prefs/roster/${encodeURIComponent(loco.fileName)}`);
+          if (res.ok) {
+            const xml = new DOMParser().parseFromString(await res.text(), "application/xml");
+            xml.querySelectorAll("functionlabels > functionlabel").forEach(fl => {
+              const num = parseInt(fl.getAttribute("num") || "-1", 10);
+              const label = (fl.textContent || "").trim();
+              const momentary = fl.getAttribute("lockable") === "false";
+              if (num >= 0 && num <= 28) {
+                defs.push({ num, label: label || `F${num}`, momentary });
+              }
+            });
+            defs.sort((a, b) => a.num - b.num);
+          }
+        } catch (err) {
+          console.warn("Could not load locomotive function labels:", err);
+        }
+      }
+      // Fallback to F0..F12 if no custom function labels are defined in roster XML
+      if (defs.length === 0) {
+        for (let n = 0; n <= 12; n++) {
+          defs.push({ num: n, label: n === 0 ? "Light" : `F${n}`, momentary: n === 2 });
+        }
+      }
+      loco.fnDefs = defs;
+      return defs;
     }
 
     function loadSavedCustomConsists() {
@@ -788,242 +1397,53 @@
       } catch (_) {}
     }
 
-    function getConsistMembersForAddress(address) {
-      const key = String(address);
-      const info = locoConsistLookup.get(key);
-      if (!info) return new Array({ address: key, reverse: false });
-      const consist = consistMap.get(info.consistId);
-      if (!consist || consist.members.length === 0) {
-        return new Array({ address: key, reverse: false });
-      }
-      const leadReversed = info.reverse;
-      return consist.members.map(m => ({
-        address: String(m.address),
-        reverse: Boolean(m.reverse) !== leadReversed
-      }));
-    }
+    function openAllTurnouts() {
+      if (isAllTurnoutsOpen) { closeSwitchboard(); return; }
+      closeSwitchboard();
+      isAllTurnoutsOpen = true;
+      allTurnoutsBtnEl.classList.add("active");
+      sbTitleEl.textContent = "All Turnouts";
+      sbGridEl.className = "all-to-list";
+      sbGridEl.innerHTML = "";
+      turnoutRegistry.forEach(entry => { entry.statePills.length = 0; });
 
-    let scale = 1, panX = 0, panY = 0;
-    const pointers = new Map();
-    let prevDist = null, prevMid = null;
+      allTurnoutRows.forEach(item => {
+        const entry = getOrCreateTurnoutEntry(item.systemName);
+        const row = document.createElement("div");
+        row.className = item.defined ? "all-to-row" : "all-to-row is-undefined";
 
-    function updateTransform() {
-      panzoomLayer.setAttribute("transform", `translate(${panX}, ${panY}) scale(${scale})`);
-    }
+        const addrEl = document.createElement("span");
+        addrEl.className = "all-to-addr";
+        addrEl.textContent = item.systemName;
 
-    document.getElementById("reset-btn").addEventListener("click", () => {
-      scale = 1; panX = 0; panY = 0; updateTransform();
-    });
+        const nameEl = document.createElement("span");
+        nameEl.className = "all-to-name";
+        nameEl.textContent = item.defined ? (item.userName || "Defined") : "Undefined";
 
-    svgEl.addEventListener("wheel", (e) => {
-      e.preventDefault();
-      const factor = e.deltaY < 0 ? 1.15 : 0.87;
-      const newScale = Math.min(8, Math.max(0.2, scale * factor));
-      const rect = svgEl.getBoundingClientRect();
-      const cx = e.clientX - rect.left, cy = e.clientY - rect.top;
-      panX = cx - (cx - panX) * (newScale / scale);
-      panY = cy - (cy - panY) * (newScale / scale);
-      scale = newScale;
-      updateTransform();
-    }, { passive: false });
-
-    svgEl.addEventListener("pointerdown", (e) => {
-      pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
-      if (pointers.size === 2) {
-        const pts = Array.from(pointers.values());
-        prevDist = Math.hypot(pts.at(1).x - pts.at(0).x, pts.at(1).y - pts.at(0).y);
-        prevMid = { x: (pts.at(0).x + pts.at(1).x) / 2, y: (pts.at(0).y + pts.at(1).y) / 2 };
-      }
-    });
-
-    svgEl.addEventListener("pointermove", (e) => {
-      if (!pointers.has(e.pointerId)) return;
-      const prev = pointers.get(e.pointerId);
-      pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
-      if (pointers.size === 1) {
-        panX += e.clientX - prev.x; panY += e.clientY - prev.y;
-        updateTransform();
-      } else if (pointers.size === 2) {
-        const pts = Array.from(pointers.values());
-        const dist = Math.hypot(pts.at(1).x - pts.at(0).x, pts.at(1).y - pts.at(0).y);
-        const mid = { x: (pts.at(0).x + pts.at(1).x) / 2, y: (pts.at(0).y + pts.at(1).y) / 2 };
-        if (prevDist && prevMid) {
-          const factor = dist / prevDist;
-          const newScale = Math.min(8, Math.max(0.2, scale * factor));
-          panX = mid.x - (prevMid.x - panX) * (newScale / scale);
-          panY = mid.y - (prevMid.y - panY) * (newScale / scale);
-          scale = newScale;
-          updateTransform();
-        }
-        prevDist = dist; prevMid = mid;
-      }
-    });
-
-    const clearPointer = (e) => {
-      pointers.delete(e.pointerId);
-      if (pointers.size < 2) { prevDist = null; prevMid = null; }
-    };
-    svgEl.addEventListener("pointerup", clearPointer);
-    svgEl.addEventListener("pointercancel", clearPointer);
-
-    function createSvgEl(tag, attrs = {}) {
-      const el = document.createElementNS(SVG_NS, tag);
-      for (const entry of Object.entries(attrs)) {
-        el.setAttribute(entry.at(0), entry.at(1));
-      }
-      return el;
-    }
-
-    function getEndpoint(endpoints, name, type) {
-      if (type && endpoints.has(`${name}:${type}`)) return endpoints.get(`${name}:${type}`);
-      return endpoints.get(name);
-    }
-    function getBoardButtonClass(state, board) {
-      const colorName = state === 2 ? board.activeColor : (state === 4 ? board.inactiveColor : "");
-      if (colorName === "green") return "state-closed";
-      if (colorName === "red") return "state-thrown";
-      return null;
-    }
-
-    function applyTurnoutState(name, state) {
-      const entry = turnoutRegistry.get(name);
-      if (!entry) return;
-      entry.state = state;
-      const svgClass = state === 2 ? "state-closed" : (state === 4 ? "state-thrown" : null);
-
-      entry.svgGroups.forEach(g => {
-        g.classList.remove("state-closed", "state-thrown");
-        if (svgClass) g.classList.add(svgClass);
-      });
-      entry.svgLegs.forEach(l => {
-        l.classList.remove("state-closed", "state-thrown");
-        if (svgClass) l.classList.add(svgClass);
-      });
-      entry.domButtons.forEach(item => {
-        item.btn.classList.remove("state-closed", "state-thrown");
-        const btnClass = getBoardButtonClass(state, item.board);
-        if (btnClass) item.btn.classList.add(btnClass);
-      });
-      entry.statePills.forEach(pill => {
-        pill.classList.remove("state-closed", "state-thrown");
-        if (state === 2) {
+        const pill = document.createElement("span");
+        pill.className = "state-pill";
+        if (entry.state === 2) {
           pill.classList.add("state-closed");
           pill.textContent = "Closed";
-        } else if (state === 4) {
+        } else if (entry.state === 4) {
           pill.classList.add("state-thrown");
           pill.textContent = "Thrown";
         } else {
           pill.textContent = "Unknown";
         }
-      });
-    }
 
-    function formatThrottleState(speed, forward) {
-      const pct = Math.round((speed || 0) * 100);
-      const speedText = `${pct}%`;
-      if (pct === 0) {
-        return { speedText: "0%", dirText: "Stop", dirClass: null };
-      }
-      return forward
-        ? { speedText, dirText: "Fwd", dirClass: "dir-fwd" }
-        : { speedText, dirText: "Rev", dirClass: "dir-rev" };
-    }
+        row.appendChild(addrEl);
+        row.appendChild(nameEl);
+        row.appendChild(pill);
+        row.addEventListener("click", () => toggleTurnout(item.systemName));
 
-    function applyThrottleState(address, data) {
-      const entry = getOrCreateThrottleEntry(address);
-      if (typeof data.speed === "number") entry.speed = Math.max(0, Math.min(1, data.speed));
-      if (typeof data.forward === "boolean") entry.forward = data.forward;
-
-      for (let f = 0; f <= 28; f++) {
-        const fKey = `F${f}`;
-        if (typeof data[fKey] === "boolean") {
-          entry.functions[fKey] = data[fKey];
-          const btnEl = entry.fnButtons.get(fKey);
-          if (btnEl) btnEl.classList.toggle("fn-on", data[fKey]);
-        }
-      }
-
-      const ui = formatThrottleState(entry.speed, entry.forward);
-      entry.speedEls.forEach(el => { el.textContent = ui.speedText; });
-      entry.dirEls.forEach(el => {
-        el.textContent = ui.dirText;
-        el.classList.remove("dir-fwd", "dir-rev");
-        if (ui.dirClass) el.classList.add(ui.dirClass);
+        entry.statePills.push(pill);
+        if (item.userName) getOrCreateTurnoutEntry(item.userName).statePills.push(pill);
+        sbGridEl.appendChild(row);
       });
 
-      const card = activeThrottles.get(String(address));
-      if (card) {
-        const pct = Math.round(entry.speed * 100);
-        card.fillEl.style.height = `${pct}%`;
-        card.thumbEl.style.bottom = `${pct}%`;
-        card.readoutEl.textContent = `${pct}%`;
-        card.fwdBtn.classList.toggle("active-fwd", entry.forward);
-        card.revBtn.classList.toggle("active-rev", !entry.forward);
-      }
+      sbBackdropEl.classList.add("open");
     }
-
-    function getThrottleIdForAddr(addr) {
-      return `web-${THROTTLE_SESSION}-${addr}`;
-    }
-
-    function sendThrottleCommand(address, payload) {
-      if (!ws || ws.readyState !== WebSocket.OPEN) {
-        statusEl.textContent = "WebSocket not connected";
-        return;
-      }
-      const members = getConsistMembersForAddress(address);
-      members.forEach(m => {
-        const memberPayload = Object.assign({}, payload);
-        if (typeof memberPayload.forward === "boolean" && m.reverse) {
-          memberPayload.forward = !memberPayload.forward;
-        }
-        // Keep headlight (F0) on the lead unit only; send speed/direction/other functions to all units
-        if (typeof memberPayload.F0 === "boolean" && m.address !== String(address)) {
-          return;
-        }
-        ws.send(JSON.stringify({
-          type: "throttle",
-          method: "post",
-          data: Object.assign({
-            throttle: getThrottleIdForAddr(m.address),
-            address: parseInt(m.address, 10)
-          }, memberPayload)
-        }));
-      });
-    }
-
-    function releaseThrottle(address) {
-      const key = String(address);
-      const card = activeThrottles.get(key);
-      if (!card) return;
-      if (ws && ws.readyState === WebSocket.OPEN) {
-        getConsistMembersForAddress(key).forEach(m => {
-          ws.send(JSON.stringify({
-            type: "throttle",
-            method: "post",
-            data: { throttle: getThrottleIdForAddr(m.address), release: null }
-          }));
-        });
-      }
-      card.cardEl.remove();
-      activeThrottles.delete(key);
-    }
-
-    function releaseAllWebThrottles() {
-      if (!ws || ws.readyState !== WebSocket.OPEN) return;
-      activeThrottles.forEach((_, key) => {
-        getConsistMembersForAddress(key).forEach(m => {
-          ws.send(JSON.stringify({
-            type: "throttle",
-            method: "post",
-            data: { throttle: getThrottleIdForAddr(m.address), release: null }
-          }));
-        });
-      });
-    }
-
-    window.addEventListener("beforeunload", releaseAllWebThrottles);
-    window.addEventListener("pagehide", releaseAllWebThrottles);
 
     function openDockedThrottle(loco, side) {
       const key = String(loco.address);
@@ -1200,71 +1620,6 @@
       }
     }
 
-    function toggleTurnout(name) {
-      if (!ws || ws.readyState !== WebSocket.OPEN) {
-        statusEl.textContent = "WebSocket not connected";
-        return;
-      }
-      const entry = turnoutRegistry.get(name);
-      const nextState = (entry && entry.state === 2) ? 4 : 2;
-      ws.send(JSON.stringify({ type: "turnout", method: "post", data: { name, state: nextState } }));
-    }
-
-    function clearHeaderExtraButtons() {
-      Array.from(sbHeaderActionsEl.querySelectorAll(".sb-extra-btn")).forEach(el => el.remove());
-    }
-
-    function closeSwitchboard() {
-      activeBoardIndex = -1;
-      isAllTurnoutsOpen = false;
-      isLightsOpen = false;
-      isRosterOpen = false;
-      isConsistBuilderOpen = false;
-      isBreakConsistOpen = false;
-      activeFnAddress = null;
-      sbBackdropEl.classList.remove("open");
-      allTurnoutsBtnEl.classList.remove("active");
-      lightsBtnEl.classList.remove("active");
-      rosterBtnEl.classList.remove("active");
-      Array.from(sbButtonsEl.children).forEach(btn => btn.classList.remove("active"));
-      activeThrottles.forEach(card => {
-        if (card.fnBtn) card.fnBtn.classList.remove("active");
-      });
-      clearHeaderExtraButtons();
-    }
-
-    async function loadLocoFunctions(loco) {
-      if (loco.fnDefs) return loco.fnDefs;
-      const defs = new Array();
-      if (loco.fileName) {
-        try {
-          const res = await fetch(`/prefs/roster/${encodeURIComponent(loco.fileName)}`);
-          if (res.ok) {
-            const xml = new DOMParser().parseFromString(await res.text(), "application/xml");
-            xml.querySelectorAll("functionlabels > functionlabel").forEach(fl => {
-              const num = parseInt(fl.getAttribute("num") || "-1", 10);
-              const label = (fl.textContent || "").trim();
-              const momentary = fl.getAttribute("lockable") === "false";
-              if (num >= 0 && num <= 28) {
-                defs.push({ num, label: label || `F${num}`, momentary });
-              }
-            });
-            defs.sort((a, b) => a.num - b.num);
-          }
-        } catch (err) {
-          console.warn("Could not load locomotive function labels:", err);
-        }
-      }
-      // Fallback to F0..F12 if no custom function labels are defined in roster XML
-      if (defs.length === 0) {
-        for (let n = 0; n <= 12; n++) {
-          defs.push({ num: n, label: n === 0 ? "Light" : `F${n}`, momentary: n === 2 });
-        }
-      }
-      loco.fnDefs = defs;
-      return defs;
-    }
-
     async function openFunctionsPanel(loco) {
       const key = String(loco.address);
       if (activeFnAddress === key) { closeSwitchboard(); return; }
@@ -1333,88 +1688,6 @@
       sbBackdropEl.classList.add("open");
     }
 
-    function openAllTurnouts() {
-      if (isAllTurnoutsOpen) { closeSwitchboard(); return; }
-      closeSwitchboard();
-      isAllTurnoutsOpen = true;
-      allTurnoutsBtnEl.classList.add("active");
-      sbTitleEl.textContent = "All Turnouts";
-      sbGridEl.className = "all-to-list";
-      sbGridEl.innerHTML = "";
-      turnoutRegistry.forEach(entry => { entry.statePills.length = 0; });
-
-      allTurnoutRows.forEach(item => {
-        const entry = getOrCreateTurnoutEntry(item.systemName);
-        const row = document.createElement("div");
-        row.className = item.defined ? "all-to-row" : "all-to-row is-undefined";
-
-        const addrEl = document.createElement("span");
-        addrEl.className = "all-to-addr";
-        addrEl.textContent = item.systemName;
-
-        const nameEl = document.createElement("span");
-        nameEl.className = "all-to-name";
-        nameEl.textContent = item.defined ? (item.userName || "Defined") : "Undefined";
-
-        const pill = document.createElement("span");
-        pill.className = "state-pill";
-        if (entry.state === 2) {
-          pill.classList.add("state-closed");
-          pill.textContent = "Closed";
-        } else if (entry.state === 4) {
-          pill.classList.add("state-thrown");
-          pill.textContent = "Thrown";
-        } else {
-          pill.textContent = "Unknown";
-        }
-
-        row.appendChild(addrEl);
-        row.appendChild(nameEl);
-        row.appendChild(pill);
-        row.addEventListener("click", () => toggleTurnout(item.systemName));
-
-        entry.statePills.push(pill);
-        if (item.userName) getOrCreateTurnoutEntry(item.userName).statePills.push(pill);
-        sbGridEl.appendChild(row);
-      });
-
-      sbBackdropEl.classList.add("open");
-    }
-
-    allTurnoutsBtnEl.addEventListener("click", openAllTurnouts);
-
-    function applyLightState(name, state) {
-      const entry = lightRegistry.get(name);
-      if (!entry) return;
-      entry.state = state;
-      entry.pills.forEach(pill => {
-        pill.classList.remove("state-closed", "state-thrown");
-        if (state === 2) {
-          pill.classList.add("state-closed");
-          pill.textContent = "On";
-        } else if (state === 4) {
-          pill.classList.add("state-thrown");
-          pill.textContent = "Off";
-        } else {
-          pill.textContent = "Unknown";
-        }
-      });
-    }
-
-    function toggleLight(name) {
-      if (!ws || ws.readyState !== WebSocket.OPEN) {
-        statusEl.textContent = "WebSocket not connected";
-        return;
-      }
-      const entry = lightRegistry.get(name);
-      const nextState = (entry && entry.state === 2) ? 4 : 2;
-      ws.send(JSON.stringify({
-        type: "light",
-        method: "post",
-        data: { name, state: nextState }
-      }));
-    }
-
     function openLights() {
       if (isLightsOpen) { closeSwitchboard(); return; }
       closeSwitchboard();
@@ -1462,8 +1735,6 @@
 
       sbBackdropEl.classList.add("open");
     }
-
-    lightsBtnEl.addEventListener("click", openLights);
 
     function openRoster(forceStayOpen = false) {
       if (isRosterOpen && !isConsistBuilderOpen && !isBreakConsistOpen && !forceStayOpen) {
@@ -1777,8 +2048,6 @@
       sbBackdropEl.classList.add("open");
     }
 
-    rosterBtnEl.addEventListener("click", () => openRoster(false));
-
     function openSwitchboard(idx) {
       if (activeBoardIndex === idx) { closeSwitchboard(); return; }
       closeSwitchboard();
@@ -1818,25 +2087,212 @@
       sbBackdropEl.classList.add("open");
     }
 
-    sbBackdropEl.addEventListener("pointerdown", (e) => { if (e.target === sbBackdropEl) closeSwitchboard(); });
-    document.getElementById("sb-close-btn").addEventListener("click", closeSwitchboard);
+    function rebuildConsistLookup() {
+      locoConsistLookup.clear();
+      consistMap.forEach(c => {
+        const leadAddr = String(c.leadAddress || (c.members.at(0) ? c.members.at(0).address : ""));
+        c.members.forEach((m, idx) => {
+          const addrStr = String(m.address);
+          locoConsistLookup.set(addrStr, {
+            consistId: c.id,
+            reverse: Boolean(m.reverse),
+            isLead: addrStr === leadAddr || (leadAddr === "" && idx === 0)
+          });
+        });
+      });
+    }
 
-    function applyPowerState(state) {
-      trackPowerState = state;
-      powerBtnEl.classList.remove("power-on", "power-off");
-      if (state === 2) {
-        powerBtnEl.classList.add("power-on");
-        powerBtnEl.textContent = "Power: ON";
-      } else if (state === 8) {
-        powerBtnEl.classList.add("power-on");
-        powerBtnEl.textContent = "Power: ON (Idle)";
-      } else if (state === 4) {
-        powerBtnEl.classList.add("power-off");
-        powerBtnEl.textContent = "Power: OFF";
-      } else {
-        powerBtnEl.textContent = "Power: --";
+    function releaseAllWebThrottles() {
+      if (!ws || ws.readyState !== WebSocket.OPEN) return;
+      activeThrottles.forEach((_, key) => {
+        getConsistMembersForAddress(key).forEach(m => {
+          ws.send(JSON.stringify({
+            type: "throttle",
+            method: "post",
+            data: { throttle: getThrottleIdForAddr(m.address), release: null }
+          }));
+        });
+      });
+    }
+
+    function releaseThrottle(address) {
+      const key = String(address);
+      const card = activeThrottles.get(key);
+      if (!card) return;
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        getConsistMembersForAddress(key).forEach(m => {
+          ws.send(JSON.stringify({
+            type: "throttle",
+            method: "post",
+            data: { throttle: getThrottleIdForAddr(m.address), release: null }
+          }));
+        });
+      }
+      card.cardEl.remove();
+      activeThrottles.delete(key);
+    }
+
+    function saveCustomConsists() {
+      try {
+        localStorage.setItem("jmri_web_consists", JSON.stringify(Array.from(consistMap.values())));
+      } catch (_) {}
+    }
+
+    function sendThrottleCommand(address, payload) {
+      if (!ws || ws.readyState !== WebSocket.OPEN) {
+        statusEl.textContent = "WebSocket not connected";
+        return;
+      }
+      const members = getConsistMembersForAddress(address);
+      members.forEach(m => {
+        const memberPayload = Object.assign({}, payload);
+        if (typeof memberPayload.forward === "boolean" && m.reverse) {
+          memberPayload.forward = !memberPayload.forward;
+        }
+        // Keep headlight (F0) on the lead unit only; send speed/direction/other functions to all units
+        if (typeof memberPayload.F0 === "boolean" && m.address !== String(address)) {
+          return;
+        }
+        ws.send(JSON.stringify({
+          type: "throttle",
+          method: "post",
+          data: Object.assign({
+            throttle: getThrottleIdForAddr(m.address),
+            address: parseInt(m.address, 10)
+          }, memberPayload)
+        }));
+      });
+    }
+
+    function toggleLight(name) {
+      if (!ws || ws.readyState !== WebSocket.OPEN) {
+        statusEl.textContent = "WebSocket not connected";
+        return;
+      }
+      const entry = lightRegistry.get(name);
+      const nextState = (entry && entry.state === 2) ? 4 : 2;
+      ws.send(JSON.stringify({
+        type: "light",
+        method: "post",
+        data: { name, state: nextState }
+      }));
+    }
+
+    function toggleTurnout(name) {
+      if (!ws || ws.readyState !== WebSocket.OPEN) {
+        statusEl.textContent = "WebSocket not connected";
+        return;
+      }
+      const entry = turnoutRegistry.get(name);
+      const nextState = (entry && entry.state === 2) ? 4 : 2;
+      ws.send(JSON.stringify({ type: "turnout", method: "post", data: { name, state: nextState } }));
+    }
+
+    function updateFullscreenBtn() {
+      const isFs = Boolean(document.fullscreenElement || document.webkitFullscreenElement);
+      fullscreenBtnEl.classList.toggle("active", isFs);
+      fullscreenBtnEl.textContent = isFs ? "Exit Fullscreen" : "Fullscreen";
+    }
+
+    function updateStatusDisplay() {
+      if (!ws || ws.readyState !== WebSocket.OPEN) return;
+      if (!showConnectedBanner && fastClockText) {
+        statusEl.textContent = fastClockPaused ? `🕒 ${fastClockText} [Paused]` : `🕒 ${fastClockText}`;
       }
     }
+
+    function updateTransform() {
+      panzoomLayer.setAttribute("transform", `translate(${panX}, ${panY}) scale(${scale})`);
+    }
+
+    // Event listeners and startup
+    toolbarCollapseBtnEl.addEventListener("click", () => {
+      const isCollapsed = toolbarPillEl.classList.toggle("collapsed");
+      toolbarCollapseBtnEl.textContent = isCollapsed ? "▶" : "◀";
+      toolbarCollapseBtnEl.title = isCollapsed ? "Expand Toolbar" : "Collapse Toolbar";
+    });
+
+    fullscreenBtnEl.addEventListener("click", async () => {
+      try {
+        const isFs = Boolean(document.fullscreenElement || document.webkitFullscreenElement);
+        if (!isFs) {
+          const root = document.documentElement;
+          if (root.requestFullscreen) await root.requestFullscreen();
+          else if (root.webkitRequestFullscreen) await root.webkitRequestFullscreen();
+        } else {
+          if (document.exitFullscreen) await document.exitFullscreen();
+          else if (document.webkitExitFullscreen) await document.webkitExitFullscreen();
+        }
+      } catch (err) {
+        statusEl.textContent = `Fullscreen unavailable: ${err.message}`;
+      }
+    });
+
+    document.addEventListener("fullscreenchange", updateFullscreenBtn);
+    document.addEventListener("webkitfullscreenchange", updateFullscreenBtn);
+
+    document.getElementById("reset-btn").addEventListener("click", () => {
+      scale = 1; panX = 0; panY = 0; updateTransform();
+    });
+
+    svgEl.addEventListener("wheel", (e) => {
+      e.preventDefault();
+      const factor = e.deltaY < 0 ? 1.15 : 0.87;
+      const newScale = Math.min(8, Math.max(0.2, scale * factor));
+      const rect = svgEl.getBoundingClientRect();
+      const cx = e.clientX - rect.left, cy = e.clientY - rect.top;
+      panX = cx - (cx - panX) * (newScale / scale);
+      panY = cy - (cy - panY) * (newScale / scale);
+      scale = newScale;
+      updateTransform();
+    }, { passive: false });
+
+    svgEl.addEventListener("pointerdown", (e) => {
+      pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (pointers.size === 2) {
+        const pts = Array.from(pointers.values());
+        prevDist = Math.hypot(pts.at(1).x - pts.at(0).x, pts.at(1).y - pts.at(0).y);
+        prevMid = { x: (pts.at(0).x + pts.at(1).x) / 2, y: (pts.at(0).y + pts.at(1).y) / 2 };
+      }
+    });
+
+    svgEl.addEventListener("pointermove", (e) => {
+      if (!pointers.has(e.pointerId)) return;
+      const prev = pointers.get(e.pointerId);
+      pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (pointers.size === 1) {
+        panX += e.clientX - prev.x; panY += e.clientY - prev.y;
+        updateTransform();
+      } else if (pointers.size === 2) {
+        const pts = Array.from(pointers.values());
+        const dist = Math.hypot(pts.at(1).x - pts.at(0).x, pts.at(1).y - pts.at(0).y);
+        const mid = { x: (pts.at(0).x + pts.at(1).x) / 2, y: (pts.at(0).y + pts.at(1).y) / 2 };
+        if (prevDist && prevMid) {
+          const factor = dist / prevDist;
+          const newScale = Math.min(8, Math.max(0.2, scale * factor));
+          panX = mid.x - (prevMid.x - panX) * (newScale / scale);
+          panY = mid.y - (prevMid.y - panY) * (newScale / scale);
+          scale = newScale;
+          updateTransform();
+        }
+        prevDist = dist; prevMid = mid;
+      }
+    });
+
+    svgEl.addEventListener("pointerup", clearPointer);
+    svgEl.addEventListener("pointercancel", clearPointer);
+
+    window.addEventListener("beforeunload", releaseAllWebThrottles);
+    window.addEventListener("pagehide", releaseAllWebThrottles);
+
+    allTurnoutsBtnEl.addEventListener("click", openAllTurnouts);
+
+    lightsBtnEl.addEventListener("click", openLights);
+
+    rosterBtnEl.addEventListener("click", () => openRoster(false));
+
+    sbBackdropEl.addEventListener("pointerdown", (e) => { if (e.target === sbBackdropEl) closeSwitchboard(); });
+    document.getElementById("sb-close-btn").addEventListener("click", closeSwitchboard);
 
     powerBtnEl.addEventListener("click", () => {
       if (!ws || ws.readyState !== WebSocket.OPEN) {
@@ -1883,458 +2339,6 @@
       }));
     });
 
-    function formatFastClock(isoStr, rate, state) {
-      if (!isoStr) return "";
-      // Extract HH:MM from ISO timestamp (e.g., "2026-12-29T18:49:00...") without timezone shift
-      const timeMatch = String(isoStr).match(/T(\d{2}):(\d{2})/);
-      let formatted = isoStr;
-      if (timeMatch) {
-        let hours = parseInt(timeMatch.at(1), 10);
-        const mins = timeMatch.at(2);
-        const ampm = hours >= 12 ? "PM" : "AM";
-        hours = hours % 12 || 12;
-        formatted = `${hours}:${mins} ${ampm}`;
-      }
-      const pausedTag = state === 4 ? " [Paused]" : "";
-      return `🕒 ${formatted}${pausedTag}`;
-    }
-
-    function updateStatusDisplay() {
-      if (!ws || ws.readyState !== WebSocket.OPEN) return;
-      if (!showConnectedBanner && fastClockText) {
-        statusEl.textContent = fastClockPaused ? `🕒 ${fastClockText} [Paused]` : `🕒 ${fastClockText}`;
-      }
-    }
-
-    function connectWebSocket() {
-      const proto = location.protocol === "https:" ? "wss:" : "ws:";
-      ws = new WebSocket(`${proto}//${location.host}/json/`);
-      ws.addEventListener("open", () => {
-        showConnectedBanner = true;
-        statusEl.textContent = `Connected (${turnoutRegistry.size} turnouts)`;
-        clearTimeout(connectedBannerTimer);
-        connectedBannerTimer = setTimeout(() => {
-          showConnectedBanner = false;
-          updateStatusDisplay();
-        }, 2500);
-
-        ws.send(JSON.stringify({ type: "railroad" }));
-        ws.send(JSON.stringify({ type: "time" }));
-        ws.send(JSON.stringify({ type: "memory", data: { name: "IMCURRENTTIME" } }));
-        ws.send(JSON.stringify({ type: "memory", data: { name: "IMPOWER" } }));
-        ws.send(JSON.stringify({ type: "memory", data: { name: "IMCONSISTS" } }));
-        ws.send(JSON.stringify({ type: "power", data: {} }));
-;
-        turnoutRegistry.forEach((_, name) => {
-          ws.send(JSON.stringify({ type: "turnout", data: { name } }));
-        });
-
-        // Subscribe to JMRI's global list of active throttles (covers JMRI, WiThrottle, & LocoNet)
-        ws.send(JSON.stringify({ type: "list", list: "throttles" }));
-
-        // Subscribe to LocoNet slot bridge memories for every roster locomotive
-        rosterList.forEach(loco => {
-          ws.send(JSON.stringify({ type: "memory", data: { name: `IMLOCO_${loco.address}` } }));
-        });
-
-        lightRegistry.forEach((_, name) => {
-          ws.send(JSON.stringify({ type: "light", data: { name } }));
-        });
-
-        clearInterval(pingTimer);
-        pingTimer = setInterval(() => {
-          if (ws && ws.readyState === WebSocket.OPEN) {
-            ws.send(JSON.stringify({ type: "ping" }));
-          }
-        }, 15000);
-      });
-
-      ws.addEventListener("message", (event) => {
-        try {
-          const msg = JSON.parse(event.data);
-          const items = Array.isArray(msg) ? msg : new Array(msg);
-          items.forEach(item => {
-            if (!item || !item.data) return;
-
-            if (item.type === "hello" && item.data && item.data.railroad) {
-              document.title = `${item.data.railroad} — JMRI Web Touch Panel`;
-            } else if (item.type === "railroad" && item.data && item.data.name) {
-              document.title = `${item.data.name} — JMRI Web Touch Panel`;
-            } else if (item.type === "time" && item.data) {
-              fastClockPaused = (item.data.state === 4);
-              updateStatusDisplay();
-            } else if (item.type === "power" && item.data && typeof item.data.state === "number") {
-              if (item.data.state !== 0 || trackPowerState !== 8) {
-                applyPowerState(item.data.state);
-              }
-            } else if (item.type === "turnout") {
-              if (item.data.name) applyTurnoutState(item.data.name, item.data.state);
-              if (item.data.userName) applyTurnoutState(item.data.userName, item.data.state);
-            } else if (item.type === "throttle") {
-              if (item.data.steal === true || item.data.share === true) {
-                ws.send(JSON.stringify({
-                  type: "throttle",
-                  method: "post",
-                  data: {
-                    throttle: item.data.throttle,
-                    steal: true
-                  }
-                }));
-              }
-              const rawAddr = item.data.address || String(item.data.throttle || "").replace(/^web-[^-]+-/, "");
-              if (rawAddr) applyThrottleState(rawAddr, item.data);
-            } else if (item.type === "memory" && item.data.name) {
-              const name = String(item.data.name);
-              if (name === "IMCURRENTTIME" && item.data.value) {
-                fastClockText = String(item.data.value).trim();
-                updateStatusDisplay();
-              }
-              if (name === "IMPOWER" && item.data.value !== null && item.data.value !== undefined) {
-                applyPowerState(parseInt(String(item.data.value), 10));
-              }
-              if (name === "IMCONSISTS" && item.data.value !== null && item.data.value !== undefined) {
-                try {
-                  const arr = JSON.parse(String(item.data.value));
-                  consistMap.clear();
-                  if (Array.isArray(arr)) {
-                    arr.forEach(c => {
-                      if (c && c.id && Array.isArray(c.members)) {
-                        consistMap.set(String(c.id), c);
-                      }
-                    });
-                  }
-                  rebuildConsistLookup();
-                  if (isRosterOpen) openRoster(true);
-                } catch (_) {}
-              }
-              if (name.startsWith("IMLOCO_") && item.data.value) {
-                const addr = name.slice(7);
-                const parts = String(item.data.value).split(":");
-                if (parts.length === 2) {
-                  applyThrottleState(addr, {
-                    speed: parseFloat(parts.at(0)),
-                    forward: parts.at(1) === "1"
-                  });
-                }
-              }
-            } else if (item.type === "light") {
-              if (item.data.name) applyLightState(item.data.name, item.data.state);
-              if (item.data.userName) applyLightState(item.data.userName, item.data.state);
-            }
-          });
-        } catch (err) {
-          console.error("WS parse error:", err);
-        }
-      });
-
-      ws.addEventListener("close", () => {
-        clearInterval(pingTimer);
-        clearTimeout(connectedBannerTimer);
-        showConnectedBanner = false;
-        statusEl.textContent = "Disconnected — reconnecting...";
-        setTimeout(connectWebSocket, 2000);
-      });
-    }
-
-    async function loadLayout() {
-      try {
-        // Fetch active JMRI railroad/profile name for the browser tab title
-        try {
-          const rrRes = await fetch("/json/railroad");
-          if (rrRes.ok) {
-            const rrData = await rrRes.json();
-            const rrName = (rrData && rrData.data && rrData.data.name) ? rrData.data.name.trim() : "";
-            if (rrName) {
-              document.title = `${rrName} — JMRI Web Touch Panel`;
-            }
-          }
-        } catch (_) {}
-
-        let xml = null;
-        let loadedFileName = PANEL_PARAM || "";
-
-        if (loadedFileName) {
-          const res = await fetch(`/prefs/${encodeURIComponent(loadedFileName)}`);
-          if (!res.ok) throw new Error(`HTTP ${res.status} fetching ${loadedFileName}`);
-          xml = new DOMParser().parseFromString(await res.text(), "application/xml");
-        } else {
-          // Scan /prefs/ directory listing for the first XML file containing a <LayoutEditor>
-          const dirRes = await fetch("/prefs/");
-          if (!dirRes.ok) throw new Error(`HTTP ${dirRes.status} listing /prefs/`);
-          const dirHtml = await dirRes.text();
-          const dirDoc = new DOMParser().parseFromString(dirHtml, "text/html");
-          const candidates = Array.from(dirDoc.querySelectorAll("a"))
-            .map(a => decodeURIComponent(a.getAttribute("href") || "").split("/").pop())
-            .filter(name => name.toLowerCase().endsWith(".xml") && name.toLowerCase() !== "roster.xml");
-
-          for (const fileName of candidates) {
-            try {
-              const res = await fetch(`/prefs/${encodeURIComponent(fileName)}`);
-              if (!res.ok) continue;
-              const parsed = new DOMParser().parseFromString(await res.text(), "application/xml");
-              if (parsed.querySelector("LayoutEditor")) {
-                xml = parsed;
-                loadedFileName = fileName;
-                break;
-              }
-            } catch (_) {}
-          }
-          if (!xml) throw new Error("No Layout Editor XML file found in /prefs/.");
-        }
-
-        const turnoutUserNames = new Map();
-        const turnoutSystemNames = new Map();
-        xml.querySelectorAll("turnouts > turnout").forEach(t => {
-          const sysEl = t.querySelector("systemName");
-          const sys = (sysEl ? sysEl.textContent : (t.getAttribute("systemName") || "")).trim();
-          const usrEl = t.querySelector("userName");
-          const usr = usrEl ? usrEl.textContent.trim() : "";
-          if (sys) {
-            turnoutUserNames.set(sys, usr);
-            if (usr) turnoutSystemNames.set(usr, sys);
-          }
-        });
-
-        // Build complete sequential turnout list (1 .. max defined address)
-        let prefix = "LT";
-        let maxTurnoutNum = 0;
-        turnoutUserNames.forEach((_, sys) => {
-          const m = sys.match(/^([A-Z]+)(\d+)$/);
-          if (m) {
-            prefix = m.at(1);
-            const num = parseInt(m.at(2), 10);
-            if (num > maxTurnoutNum) maxTurnoutNum = num;
-          }
-        });
-        for (let n = 1; n <= maxTurnoutNum; n++) {
-          const sysName = `${prefix}${n}`;
-          const defined = turnoutUserNames.has(sysName);
-          const userName = turnoutUserNames.get(sysName) || "";
-          allTurnoutRows.push({ systemName: sysName, userName, defined });
-          if (defined) {
-            getOrCreateTurnoutEntry(sysName);
-            if (userName) getOrCreateTurnoutEntry(userName);
-          }
-        }
-
-        // Parse defined JMRI lights (e.g., LL80..LL95)
-        lightsList.length = 0;
-        xml.querySelectorAll("lights > light").forEach(lt => {
-          const sysEl = lt.querySelector("systemName");
-          const sysName = (sysEl ? sysEl.textContent : (lt.getAttribute("systemName") || "")).trim();
-          const usrEl = lt.querySelector("userName");
-          const userName = usrEl ? usrEl.textContent.trim() : "";
-          if (sysName) {
-            lightsList.push({ systemName: sysName, userName });
-            getOrCreateLightEntry(sysName);
-            if (userName) getOrCreateLightEntry(userName);
-          }
-        });
-        if (lightsList.length > 0) {
-          lightsBtnEl.style.display = "";
-        }
-
-        xml.querySelectorAll("switchboardeditor").forEach((sbEl, idx) => {
-          const boardName = sbEl.getAttribute("name") || `Switchboard ${idx + 1}`;
-          const hideUnconnected = sbEl.getAttribute("hideunconnected") === "yes";
-          const prefix = sbEl.getAttribute("connection") || "I";
-          const bType = sbEl.getAttribute("type") || "T";
-          const minAddr = parseInt(sbEl.getAttribute("rangemin") || "1", 10);
-          const maxAddr = parseInt(sbEl.getAttribute("rangemax") || "0", 10);
-          const activeColor = (sbEl.getAttribute("activecolor") || "green").toLowerCase();
-          const inactiveColor = (sbEl.getAttribute("inactivecolor") || "red").toLowerCase();
-
-          const switches = new Array();
-          for (let addr = minAddr; addr <= maxAddr; addr++) {
-            const sysName = `${prefix}${bType}${addr}`;
-            const usrName = turnoutUserNames.get(sysName) || "";
-            if (hideUnconnected && !turnoutUserNames.has(sysName)) continue;
-            switches.push({ systemName: sysName, userName: usrName });
-            getOrCreateTurnoutEntry(sysName);
-            if (usrName) getOrCreateTurnoutEntry(usrName);
-          }
-
-          const boardIdx = switchboards.length;
-          switchboards.push({ name: boardName, switches, activeColor, inactiveColor });
-          const topBtn = document.createElement("button");
-          topBtn.className = "ui-btn";
-          topBtn.textContent = boardName;
-          topBtn.addEventListener("click", () => openSwitchboard(boardIdx));
-          sbButtonsEl.appendChild(topBtn);
-        });
-
-        const editors = Array.from(xml.querySelectorAll("LayoutEditor"));
-        const editor = editors.find(ed => ed.querySelector("tracksegment")) || editors.at(0);
-        if (!editor) throw new Error(`No <LayoutEditor> found in ${loadedFileName}.`);
-        const endpoints = new Map();
-        let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-        const updateBounds = (x, y) => {
-          if (isNaN(x) || isNaN(y)) return;
-          if (x < minX) minX = x; if (y < minY) minY = y;
-          if (x > maxX) maxX = x; if (y > maxY) maxY = y;
-        };
-
-        editor.querySelectorAll("positionablepoint").forEach(pt => {
-          const id = pt.getAttribute("ident");
-          const x = parseFloat(pt.getAttribute("x")), y = parseFloat(pt.getAttribute("y"));
-          endpoints.set(id, { x, y }); updateBounds(x, y);
-        });
-
-        const turnouts = new Array();
-        editor.querySelectorAll("layoutturnout").forEach(to => {
-          const ident = to.getAttribute("ident");
-          const xcen = parseFloat(to.getAttribute("xcen")), ycen = parseFloat(to.getAttribute("ycen"));
-          const turnoutName = to.getAttribute("turnoutname") || ident;
-          const xa = parseFloat(to.getAttribute("xa")), ya = parseFloat(to.getAttribute("ya"));
-          const xb = parseFloat(to.getAttribute("xb")), yb = parseFloat(to.getAttribute("yb"));
-          const xc = parseFloat(to.getAttribute("xc")), yc = parseFloat(to.getAttribute("yc"));
-          const xd = parseFloat(to.getAttribute("xd")), yd = parseFloat(to.getAttribute("yd"));
-
-          endpoints.set(ident, { x: xcen, y: ycen });
-          if (!isNaN(xa)) { endpoints.set(`${ident}:2`, { x: xa, y: ya }); endpoints.set(`${ident}:TURNOUT_A`, { x: xa, y: ya }); }
-          if (!isNaN(xb)) { endpoints.set(`${ident}:3`, { x: xb, y: yb }); endpoints.set(`${ident}:TURNOUT_B`, { x: xb, y: yb }); }
-          if (!isNaN(xc)) { endpoints.set(`${ident}:4`, { x: xc, y: yc }); endpoints.set(`${ident}:TURNOUT_C`, { x: xc, y: yc }); }
-          if (!isNaN(xd)) { endpoints.set(`${ident}:5`, { x: xd, y: yd }); endpoints.set(`${ident}:TURNOUT_D`, { x: xd, y: yd }); }
-          updateBounds(xcen, ycen);
-
-          const legEls = new Array();
-          new Array({ x: xa, y: ya }, { x: xb, y: yb }, { x: xc, y: yc }, { x: xd, y: yd }).forEach(leg => {
-            if (!isNaN(leg.x) && !isNaN(leg.y)) {
-              const legLine = createSvgEl("line", { x1: xcen, y1: ycen, x2: leg.x, y2: leg.y, class: "turnout-leg" });
-              turnoutTracksLayer.appendChild(legLine);
-              legEls.push(legLine);
-            }
-          });
-          turnouts.push({ ident, turnoutName, x: xcen, y: ycen, legs: legEls });
-        });
-
-        editor.querySelectorAll("layoutturntable").forEach(tt => {
-          const id = tt.getAttribute("ident");
-          const xcen = parseFloat(tt.getAttribute("xcen")), ycen = parseFloat(tt.getAttribute("ycen"));
-          const radius = parseFloat(tt.getAttribute("radius") || "25");
-          endpoints.set(id, { x: xcen, y: ycen }); updateBounds(xcen, ycen);
-          tracksLayer.appendChild(createSvgEl("circle", { cx: xcen, cy: ycen, r: radius, class: "track-line" }));
-          tt.querySelectorAll("raytrack").forEach(ray => {
-            const idx = ray.getAttribute("index");
-            const rad = (parseFloat(ray.getAttribute("angle") || "0") * Math.PI) / 180;
-            const rx = xcen + radius * Math.sin(rad), ry = ycen - radius * Math.cos(rad);
-            if (idx !== null) {
-              endpoints.set(`${id}:${50 + parseInt(idx, 10)}`, { x: rx, y: ry });
-              endpoints.set(`${id}:TURNTABLE_RAY_${idx}`, { x: rx, y: ry });
-            }
-          });
-        });
-
-        editor.querySelectorAll("tracksegment").forEach(seg => {
-          if (seg.getAttribute("hidden") === "yes") return;
-          const p1 = getEndpoint(endpoints, seg.getAttribute("connect1name"), seg.getAttribute("type1"));
-          const p2 = getEndpoint(endpoints, seg.getAttribute("connect2name"), seg.getAttribute("type2"));
-          if (!p1 || !p2) return;
-
-          const isMainline = seg.getAttribute("mainline") === "yes";
-          const isDashed = seg.getAttribute("dashed") === "yes";
-          const isArc = seg.getAttribute("arc") === "yes";
-          const isBezier = seg.getAttribute("bezier") === "yes";
-          let d = `M ${p1.x} ${p1.y} L ${p2.x} ${p2.y}`;
-
-          if (isBezier) {
-            const cps = Array.from(seg.querySelectorAll("controlpoint"))
-              .sort((a, b) => parseInt(a.getAttribute("index"), 10) - parseInt(b.getAttribute("index"), 10))
-              .map(cp => ({ x: parseFloat(cp.getAttribute("x")), y: parseFloat(cp.getAttribute("y")) }));
-            if (cps.length === 1) d = `M ${p1.x} ${p1.y} Q ${cps.at(0).x} ${cps.at(0).y}, ${p2.x} ${p2.y}`;
-            else if (cps.length >= 2) d = `M ${p1.x} ${p1.y} C ${cps.at(0).x} ${cps.at(0).y}, ${cps.at(1).x} ${cps.at(1).y}, ${p2.x} ${p2.y}`;
-          } else if (isArc) {
-            const angleDeg = parseFloat(seg.getAttribute("angle") || "90");
-            const flip = seg.getAttribute("flip") === "yes";
-            const chord = Math.hypot(p2.x - p1.x, p2.y - p1.y);
-            if (chord > 0 && angleDeg > 0 && angleDeg < 360) {
-              const radius = chord / (2 * Math.sin((angleDeg * Math.PI) / 360));
-              const largeArc = angleDeg > 180 ? 1 : 0;
-              const sweep = flip ? 0 : 1;
-              d = `M ${p1.x} ${p1.y} A ${radius} ${radius} 0 ${largeArc} ${sweep} ${p2.x} ${p2.y}`;
-            }
-          }
-
-          const classes = new Array("track-line");
-          if (isMainline) classes.push("track-mainline");
-          if (isDashed) classes.push("track-dashed");
-          tracksLayer.appendChild(createSvgEl("path", { d, class: classes.join(" ") }));
-        });
-
-        turnouts.forEach(to => {
-          const group = createSvgEl("g", { class: "turnout-group", transform: `translate(${to.x}, ${to.y})` });
-          const rect = createSvgEl("rect", { x: -22, y: -11, width: 44, height: 22, rx: 11, class: "turnout-btn-bg" });
-
-          const mappedSys = turnoutSystemNames.get(to.turnoutName);
-          const sysName = mappedSys || (turnoutUserNames.has(to.turnoutName) ? to.turnoutName : "");
-          const userName = mappedSys ? to.turnoutName : (turnoutUserNames.get(to.turnoutName) || "");
-
-          // Show the short system address (e.g., "LT1") inside the button pill
-          const addrText = createSvgEl("text", { class: "turnout-label" });
-          addrText.textContent = sysName || to.turnoutName;
-
-          group.appendChild(rect);
-          group.appendChild(addrText);
-
-          // Show the descriptive user name on a lower layer so pills always render on top
-          if (userName && userName !== addrText.textContent) {
-            const nameText = createSvgEl("text", {
-              x: to.x,
-              y: to.y - 16,
-              class: "turnout-user-label"
-            });
-            nameText.textContent = userName;
-            turnoutNamesLayer.appendChild(nameText);
-          }
-
-          const entry = getOrCreateTurnoutEntry(to.turnoutName);
-          entry.svgGroups.push(group); entry.svgLegs.push(...to.legs);
-          if (mappedSys) {
-            const sysEntry = getOrCreateTurnoutEntry(mappedSys);
-            sysEntry.svgGroups.push(group); sysEntry.svgLegs.push(...to.legs);
-          }
-
-          let downPos = null;
-          group.addEventListener("pointerdown", (e) => { downPos = { x: e.clientX, y: e.clientY }; });
-          group.addEventListener("pointerup", (e) => {
-            if (!downPos) return;
-            if (Math.hypot(e.clientX - downPos.x, e.clientY - downPos.y) < 10) toggleTurnout(to.turnoutName);
-            downPos = null;
-          });
-          turnoutsLayer.appendChild(group);
-        });
-
-        if (isFinite(minX)) {
-          const pad = 60;
-          svgEl.setAttribute("viewBox", `${minX - pad} ${minY - pad} ${(maxX - minX) + pad * 2} ${(maxY - minY) + pad * 2}`);
-        }
-
-        // Load JMRI Roster entries from /prefs/roster.xml
-        try {
-          const rRes = await fetch(ROSTER_URL);
-          if (rRes.ok) {
-            const rXml = new DOMParser().parseFromString(await rRes.text(), "application/xml");
-            rXml.querySelectorAll("roster > locomotive").forEach(loco => {
-              const name = (loco.getAttribute("id") || "Unknown Loco").trim();
-              const address = (loco.getAttribute("dccAddress") || "0").trim();
-              const roadName = (loco.getAttribute("roadName") || "").trim();
-              const roadNumber = (loco.getAttribute("roadNumber") || "").trim();
-              const road = new Array(roadName, roadNumber).filter(Boolean).join(" #");
-              const fileName = (loco.getAttribute("fileName") || "").trim();
-              rosterList.push({ name, address, road, fileName });
-            });
-            rosterList.sort((a, b) => parseInt(a.address, 10) - parseInt(b.address, 10));
-          }
-        } catch (rErr) {
-          console.warn("Could not load roster.xml:", rErr);
-        }
-
-        connectWebSocket();
-      } catch (err) {
-        console.error(err);
-        statusEl.textContent = `Error: ${err.message}`;
-      }
-    }
     loadLayout();
   </script>
 </body>
