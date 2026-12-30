@@ -12,12 +12,9 @@ A self-contained, touch-friendly web throttle and interactive track layout panel
 
 <img src="Screenshots/Throttles.png" alt="Throttle" width="100%">
 
-<p>
-  <img src="Screenshots/Lights.png" alt="Lights" width="24%">
-  <img src="Screenshots/Roster.png" alt="Roster" width="24%">
-  <img src="Screenshots/Switchboard.png" alt="Switchboard" width="24%">
-  <img src="Screenshots/Turnouts.png" alt="Turnouts" width="24%">
-</p>
+| Lights | Roster | Switchboard | Turnouts |
+| --- | --- | --- | --- |
+| <img src="Screenshots/Lights.png" alt="Lights" width="200"> | <img src="Screenshots/Roster.png" alt="Roster" width="200"> | <img src="Screenshots/Switchboard.png" alt="Switchboard" width="200"> | <img src="Screenshots/Turnouts.png" alt="Turnouts" width="200"> |
 
 ## Installation
 1. Locate your JMRI **User Files Location** (in JMRI: **Help → File Locations → Open User Files Location**).
