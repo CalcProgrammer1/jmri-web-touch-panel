@@ -8,6 +8,17 @@ A self-contained, touch-friendly web throttle and interactive track layout panel
 - **Multi-Throttle Touch Docking:** Dock multiple vertical touch throttles onto the left and/or right edges of the screen with `Fwd`/`Rev`/`Stop`, emergency stop (`E-STOP`), track power toggle, and dynamic function buttons (`F0`–`F28`) loaded from your JMRI Roster.
 - **Physical LocoNet Throttle Sync (Optional):** Includes `SlotBridge.py` to mirror speed and direction changes from Digitrax handheld cabs in real time.
 
+## Screenshots
+
+<img src="Screenshots/Throttles.png" alt="Throttle" width="100%">
+
+<p>
+  <img src="Screenshots/Lights.png" alt="Lights" width="24%">
+  <img src="Screenshots/Roster.png" alt="Roster" width="24%">
+  <img src="Screenshots/Switchboard.png" alt="Switchboard" width="24%">
+  <img src="Screenshots/Turnouts.png" alt="Turnouts" width="24%">
+</p>
+
 ## Installation
 1. Locate your JMRI **User Files Location** (in JMRI: **Help → File Locations → Open User Files Location**).
 2. Copy the `jmri-web-touch-panel` folder into that directory.
