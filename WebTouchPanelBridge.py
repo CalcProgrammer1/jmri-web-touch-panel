@@ -1,36 +1,67 @@
 import java.beans
+from java.lang import InterruptedException
+from java.util.concurrent import LinkedBlockingQueue
 import jmri
+from jmri.jmrit.automat import AbstractAutomaton, AutomatSummary
 from jmri.jmrit.roster import Roster
 from javax.swing import Timer
 import json
 import os
-import xml.etree.ElementTree as ET
 
 class EStopTrigger(java.beans.PropertyChangeListener):
-    def __init__(self, tc):
-        self.tc = tc
+    def __init__(self, lnTc=None, onActivity=None):
+        self.lnTc = lnTc
+        self.onActivity = onActivity
+
     def propertyChange(self, event):
         if str(event.getNewValue()) == "1":
-            # Send LocoNet OPC_IDLE (0x85) -> Global DCC Emergency Stop without allocating any slots
-            msg = jmri.jmrix.loconet.LocoNetMessage(2)
-            msg.setOpCode(0x85)
-            self.tc.sendLocoNetMessage(msg)
-            event.getSource().setValue("0")
+            try:
+                if self.lnTc is not None:
+                    # LocoNet: Send OPC_IDLE (0x85) -> Global DCC Emergency Stop without allocating any slots
+                    msg = jmri.jmrix.loconet.LocoNetMessage(2)
+                    msg.setOpCode(0x85)
+                    self.lnTc.sendLocoNetMessage(msg)
+                else:
+                    # Generic DCC (DCC-EX, NCE, Lenz, SPROG, etc.)
+                    cs = jmri.InstanceManager.getNullableDefault(jmri.CommandStation)
+                    if cs is not None:
+                        # NMRA DCC Broadcast Emergency Stop packet: Address 0x00, Cmd 0x71 (E-Stop), Checksum 0x71
+                        estopPacket = [0x00, 0x71, 0x71]
+                        cs.sendPacket(estopPacket, 3)
+                    else:
+                        # Fallback if CommandStation packet injection isn't supported
+                        pm = jmri.InstanceManager.getNullableDefault(jmri.PowerManager)
+                        if pm is not None:
+                            pm.setPower(jmri.PowerManager.OFF)
+                if self.onActivity is not None:
+                    self.onActivity()
+            except Exception as e:
+                print("EStopTrigger error:", e)
+            finally:
+                event.getSource().setValue("0")
 
 class PowerStateBridge(java.beans.PropertyChangeListener):
-    def __init__(self, memMgr, pm):
+    def __init__(self, memMgr, pm, onActivity=None):
         self.mem = memMgr.provideMemory("IMPOWER")
         self.pm = pm
+        self.onActivity = onActivity
         self.mem.setValue(str(pm.getPower()))
         pm.addPropertyChangeListener(self)
 
     def propertyChange(self, event):
         if str(event.getPropertyName()).lower() == "power":
             self.mem.setValue(str(self.pm.getPower()))
+            if self.onActivity is not None:
+                self.onActivity()
+
+    def dispose(self):
+        if self.pm is not None:
+            self.pm.removePropertyChangeListener(self)
 
 class ConsistBridge(java.beans.PropertyChangeListener, jmri.ConsistListListener):
-    def __init__(self, memMgr):
+    def __init__(self, memMgr, onActivity=None):
         self.memMgr = memMgr
+        self.onActivity = onActivity
         self.cm = jmri.InstanceManager.getNullableDefault(jmri.ConsistManager)
         self.stateMem = memMgr.provideMemory("IMCONSISTS")
         self.cmdMem = memMgr.provideMemory("IMCONSIST_CMD")
@@ -48,6 +79,12 @@ class ConsistBridge(java.beans.PropertyChangeListener, jmri.ConsistListListener)
             self.cm.addConsistListListener(self)
 
         self.publishConsists()
+
+    def dispose(self):
+        if self.cmdMem is not None:
+            self.cmdMem.removePropertyChangeListener(self)
+        if self.cm is not None:
+            self.cm.removeConsistListListener(self)
 
     def writeCleanConsistFile(self):
         if self.cm is None:
@@ -67,6 +104,8 @@ class ConsistBridge(java.beans.PropertyChangeListener, jmri.ConsistListListener)
     def notifyConsistListChanged(self):
         def delayedPublish(evt):
             self.publishConsists()
+            if self.onActivity is not None:
+                self.onActivity()
         tmr = Timer(250, delayedPublish)
         tmr.setRepeats(False)
         tmr.start()
@@ -114,7 +153,7 @@ class ConsistBridge(java.beans.PropertyChangeListener, jmri.ConsistListListener)
                     for m in members:
                         mNum = int(m["address"])
                         mAddr = jmri.DccLocoAddress(mNum, mNum >= 128)
-                        # restore() adds to JMRI Consist Tool & consist.xml without acquiring a LocoNet throttle
+                        # restore() adds to JMRI Consist Tool & consist.xml without acquiring a throttle
                         consist.restore(mAddr, not bool(m.get("reverse", False)))
                     self.writeCleanConsistFile()
             elif action == "remove_loco":
@@ -148,17 +187,15 @@ class ConsistBridge(java.beans.PropertyChangeListener, jmri.ConsistListListener)
                             self.writeCleanConsistFile()
                             break
             self.publishConsists()
+            if self.onActivity is not None:
+                self.onActivity()
         except Exception as e:
             print("ConsistBridge error:", e)
 
-class FastLocoNetBridge(jmri.jmrix.loconet.LocoNetListener, jmri.jmrix.loconet.SlotListener):
-    def __init__(self):
-        self.memMgr = jmri.InstanceManager.getDefault(jmri.MemoryManager)
-        memoList = jmri.InstanceManager.getList(jmri.jmrix.loconet.LocoNetSystemConnectionMemo)
-        if memoList is None or memoList.size() == 0:
-            print("FastLocoNetBridge: No LocoNet connection found, skipping slot bridge.")
-            return
-        memo = memoList.get(0)
+class LocoNetSlotFollower(jmri.jmrix.loconet.LocoNetListener, jmri.jmrix.loconet.SlotListener):
+    def __init__(self, memMgr, memo, onActivity=None):
+        self.memMgr = memMgr
+        self.onActivity = onActivity
         self.slotMgr = memo.getSlotManager()
         self.tc = memo.getLnTrafficController()
         self.stateByAddr = {}
@@ -166,37 +203,28 @@ class FastLocoNetBridge(jmri.jmrix.loconet.LocoNetListener, jmri.jmrix.loconet.S
         self.slotSpd = {}
         self.slotFwd = {}
 
-        # Register IMESTOP trigger after self.memMgr and self.tc are initialized
-        estopMem = self.memMgr.provideMemory("IMESTOP")
-        estopMem.setValue("0")
-        estopMem.addPropertyChangeListener(EStopTrigger(self.tc))
-
-        pm = jmri.InstanceManager.getNullableDefault(jmri.PowerManager)
-        if pm is not None:
-            PowerStateBridge(self.memMgr, pm)
-
-        self.consistBridge = ConsistBridge(self.memMgr)
-
-        # 1. Pre-create IMLOCO_<addr> memories for every roster entry
-        for entry in Roster.getDefault().getAllEntries():
-            addrStr = entry.getDccAddress()
-            if addrStr:
-                self.memMgr.provideMemory("IMLOCO_" + str(addrStr))
-
-        # 2. Register listeners for slot table changes and raw LocoNet traffic
+        # Register listeners for slot table changes and raw LocoNet traffic
         self.slotMgr.addSlotListener(self)
         self.tc.addLocoNetListener(0xFF, self)
 
-        # 3. Read any slots already cached in JMRI (DB150 has 22 slots: 1..22)
+        # Read any slots already cached in JMRI (DB150 has 22 slots: 1..22)
         for s in range(1, 23):
             slot = self.slotMgr.slot(s)
             if slot is not None and slot.locoAddr() > 0:
                 self.notifyChangedSlot(slot)
 
-        # 4. Pace OPC_RQ_SL_DATA (0xBB) queries across slots 1..22 to read command station state
+        # Pace OPC_RQ_SL_DATA (0xBB) queries across slots 1..22 to read command station state
         self.scanSlot = 1
         self.scanTimer = Timer(20, self.pollNextSlot)
         self.scanTimer.start()
+
+    def dispose(self):
+        if self.scanTimer is not None:
+            self.scanTimer.stop()
+        if self.slotMgr is not None:
+            self.slotMgr.removeSlotListener(self)
+        if self.tc is not None:
+            self.tc.removeLocoNetListener(0xFF, self)
 
     def pollNextSlot(self, event):
         if self.scanSlot >= 23:
@@ -218,6 +246,8 @@ class FastLocoNetBridge(jmri.jmrix.loconet.LocoNetListener, jmri.jmrix.loconet.S
         if self.stateByAddr.get(addr) != val:
             self.stateByAddr[addr] = val
             self.memMgr.provideMemory("IMLOCO_" + str(addr)).setValue(val)
+            if self.onActivity is not None:
+                self.onActivity()
 
     def notifyChangedSlot(self, slot):
         slotNum = slot.getSlot()
@@ -274,9 +304,106 @@ class FastLocoNetBridge(jmri.jmrix.loconet.LocoNetListener, jmri.jmrix.loconet.S
         # 0x85 = OPC_IDLE (8), 0x83 = OPC_GPON (2), 0x82 = OPC_GPOFF (4)
         elif op == 0x85:
             self.memMgr.provideMemory("IMPOWER").setValue("8")
+            if self.onActivity is not None:
+                self.onActivity()
         elif op == 0x83:
             self.memMgr.provideMemory("IMPOWER").setValue("2")
+            if self.onActivity is not None:
+                self.onActivity()
         elif op == 0x82:
             self.memMgr.provideMemory("IMPOWER").setValue("4")
+            if self.onActivity is not None:
+                self.onActivity()
 
-FastLocoNetBridge()
+class WebTouchPanelBridge(AbstractAutomaton):
+    def init(self):
+        self.memMgr = jmri.InstanceManager.getDefault(jmri.MemoryManager)
+        self.eventQueue = LinkedBlockingQueue()
+        self.cleanedUp = False
+        self.estopMem = None
+        self.estopTrigger = None
+        self.powerBridge = None
+        self.consistBridge = None
+        self.lnFollower = None
+
+        # 1. Pre-create IMLOCO_<addr> memories for every roster entry (works on all DCC systems)
+        for entry in Roster.getDefault().getAllEntries():
+            addrStr = entry.getDccAddress()
+            if addrStr:
+                self.memMgr.provideMemory("IMLOCO_" + str(addrStr))
+
+        # 2. Check for an active LocoNet connection
+        lnTc = None
+        lnMemo = None
+        memoList = jmri.InstanceManager.getList(jmri.jmrix.loconet.LocoNetSystemConnectionMemo)
+        if memoList is not None and memoList.size() > 0:
+            lnMemo = memoList.get(0)
+            lnTc = lnMemo.getLnTrafficController()
+
+        # 3. Register universal IMESTOP trigger (uses OPC_IDLE on LocoNet, DCC broadcast packet otherwise)
+        self.estopMem = self.memMgr.provideMemory("IMESTOP")
+        self.estopMem.setValue("0")
+        self.estopTrigger = EStopTrigger(lnTc, self.notifyActivity)
+        self.estopMem.addPropertyChangeListener(self.estopTrigger)
+
+        # 4. Register universal PowerStateBridge
+        pm = jmri.InstanceManager.getNullableDefault(jmri.PowerManager)
+        if pm is not None:
+            self.powerBridge = PowerStateBridge(self.memMgr, pm, self.notifyActivity)
+
+        # 5. Register universal ConsistBridge
+        self.consistBridge = ConsistBridge(self.memMgr, self.notifyActivity)
+
+        # 6. Start LocoNet slot/throttle follower only when LocoNet is present
+        if lnMemo is not None:
+            self.lnFollower = LocoNetSlotFollower(self.memMgr, lnMemo, self.notifyActivity)
+            print("WebTouchPanelBridge: Started with LocoNet slot follower.")
+        else:
+            print("WebTouchPanelBridge: Started in generic DCC mode (no LocoNet connection).")
+
+    def notifyActivity(self):
+        # Offer a token only if the queue is empty so simultaneous bursts coalesce into one cycle
+        if self.eventQueue.isEmpty():
+            self.eventQueue.offer(True)
+
+    def handle(self):
+        try:
+            self.eventQueue.take()
+            self.eventQueue.clear()
+            return self.isRunning()
+        except InterruptedException:
+            self.cleanup()
+            return False
+        except Exception as e:
+            print("WebTouchPanelBridge handle error:", e)
+            self.cleanup()
+            return False
+
+    def stop(self):
+        self.cleanup()
+        AbstractAutomaton.stop(self)
+
+    def cleanup(self):
+        if self.cleanedUp:
+            return
+        self.cleanedUp = True
+        if self.estopMem is not None and self.estopTrigger is not None:
+            self.estopMem.removePropertyChangeListener(self.estopTrigger)
+        if self.powerBridge is not None:
+            self.powerBridge.dispose()
+        if self.consistBridge is not None:
+            self.consistBridge.dispose()
+        if self.lnFollower is not None:
+            self.lnFollower.dispose()
+        print("WebTouchPanelBridge: Stopped and cleaned up listeners.")
+
+# Stop any previously running WebTouchPanelBridge instance before starting a new one
+summary = AutomatSummary.instance()
+for i in range(summary.length() - 1, -1, -1):
+    existing = summary.get(i)
+    if existing is not None and existing.getName() == "WebTouchPanelBridge":
+        existing.stop()
+
+bridge = WebTouchPanelBridge()
+bridge.setName("WebTouchPanelBridge")
+bridge.start()
